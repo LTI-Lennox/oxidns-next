@@ -40,7 +40,7 @@ docker run -d --name "$dns" -v "$config:/etc/oxidns-next/config.yaml:ro" "$image
 docker run -d --name "$mcp" --network "container:$dns" \
     -e OXIDNS_MCP_TOKEN=test-user -e OXIDNS_MCP_ADMIN_TOKEN=test-admin \
     -e OXIDNS_DNS_PORT=5335 "$image" mcp
-docker exec -i "$mcp" /opt/oxidns-mcp/.venv/bin/python - <<'PY'
+if smoke_output="$(docker exec -i "$mcp" /opt/oxidns-mcp/.venv/bin/python - 2>&1 <<'PY'
 import asyncio
 import re
 import httpx
@@ -49,7 +49,10 @@ from mcp.client.streamable_http import streamable_http_client
 
 
 async def check():
-    async with httpx.AsyncClient(base_url="http://127.0.0.1:9199") as web:
+    async with httpx.AsyncClient(
+        base_url="http://127.0.0.1:9199",
+        transport=httpx.AsyncHTTPTransport(retries=6),
+    ) as web:
         home = (await web.get("/")).raise_for_status().content
         assert home == (await web.get("/webui")).content
         assert home != (await web.get("/settings")).raise_for_status().content
@@ -61,7 +64,13 @@ async def check():
             "/api/auth/bootstrap", json={"username": "smoke", "password": "smoke-test-password"}
         )).raise_for_status().json()
         endpoint = "/api/mcp/settings"
-        settings = (await web.get(endpoint)).raise_for_status().json()
+        for attempt in range(40):
+            response = await web.get(endpoint)
+            if response.status_code != 502:
+                break
+            await asyncio.sleep(0.25)
+        assert response.is_success, (response.status_code, response.text)
+        settings = response.json()
         assert settings["has_admin_token"]
         values = {k: settings[k] for k in ("enabled", "write", "dns_ip", "dns_port")}
         values["new_admin_token"] = "a" * 64
@@ -97,5 +106,15 @@ async def check():
 
 asyncio.run(check())
 PY
+)"; then
+    printf '%s\n' "$smoke_output"
+else
+    printf '%s\n' "$smoke_output"
+    if [[ "${GITHUB_ACTIONS:-}" == true ]]; then
+        escaped=${smoke_output//%/%25}
+        printf '::error::%s\n' "${escaped//$'\n'/'%0A'}"
+    fi
+    exit 1
+fi
 docker stop "$mcp" >/dev/null
 docker exec "$dns" python -c 'from urllib.request import urlopen; urlopen("http://127.0.0.1:9199/")'
