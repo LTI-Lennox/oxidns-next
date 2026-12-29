@@ -1072,7 +1072,7 @@ export const zhCNWebui = {
     mcpSave: "保存并应用",
     mcpSaved: "已应用，工具列表变更后请重新连接 AI 客户端。",
     mcpError: "无法完成请求，请检查服务地址、服务状态和 OXIDNS_MCP_WEB_ORIGIN。",
-    mcpInvalidUrl: "地址须以 /mcp 结尾，远程连接请使用 HTTPS。",
+    mcpInvalidUrl: "地址须以 /mcp 结尾。HTTP 仅允许当前网页主机或本机，令牌会明文传输，建议使用 HTTPS。",
     mcpUnauthorized: "管理令牌无效或未启用 Web 管理。",
     mcpInvalidDns: "请检查 DNS 探测 IP 和端口。",
     backendCard: "后台服务",

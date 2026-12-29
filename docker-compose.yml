@@ -56,7 +56,7 @@ services:
       - "53:5335/udp"
       - "53:5335/tcp"
       - "9199:9199/tcp"
-      - "127.0.0.1:9200:9200/tcp"
+      - "${OXIDNS_MCP_BIND_ADDRESS:-127.0.0.1}:9200:9200/tcp"
     environment:
       # Export this variable only for the first start. After creating the
       # administrator, unset it and recreate the container.

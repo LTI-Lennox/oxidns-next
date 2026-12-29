@@ -4,7 +4,7 @@
 
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Cable } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -31,6 +31,10 @@ export function McpSettingsCard() {
   const { t } = useI18n();
   const labels = WEBUI.settings;
   const [endpoint, setEndpoint] = useState("http://127.0.0.1:9200/mcp");
+  useEffect(() => {
+    const host = window.location.hostname;
+    setEndpoint(`${window.location.protocol}//${host}:9200/mcp`);
+  }, []);
   const [token, setToken] = useState("");
   const [settings, setSettings] = useState<McpSettings | null>(null);
   const [busy, setBusy] = useState(false);
@@ -65,7 +69,8 @@ export function McpSettingsCard() {
         !(
           url.protocol === "https:" ||
           (url.protocol === "http:" &&
-            ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname))
+            (url.hostname === window.location.hostname ||
+              ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)))
         )
       ) {
         setError(t(labels.mcpInvalidUrl));

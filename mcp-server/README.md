@@ -10,7 +10,19 @@ DNS 和 MCP 使用同一个镜像，分别运行在两个容器中。默认仅�
 2. 填入 `OXIDNS_USERNAME` 和 `OXIDNS_PASSWORD` 或有效的 `OXIDNS_SESSION`，用于访问管理 API。将 `OXIDNS_MCP_WEB_ORIGIN` 设为浏览器中管理台的实际来源，包含协议及端口。保管好 `.env`。
 3. 运行 `docker compose --profile mcp up -d`，通过 `docker compose logs mcp` 查看启动情况。使用 `docker compose stop mcp` 可以单独停用。修改环境变量后重新执行带 profile 的启动命令。
 
-MCP 容器通过共享网络访问管理 API 和 DNS 的回环地址，单独使用持久卷保存设置。宿主机仅在回环地址映射 9200，接入地址为 `http://127.0.0.1:9200/mcp`。远程浏览器可通过 SSH 转发 9199 和 9200 两个端口，在本机打开 `http://127.0.0.1:9199/`，也可按下文配置 HTTPS 反向代理。写操作默认关闭。
+MCP 容器通过共享网络访问管理 API 和 DNS 的回环地址，单独使用持久卷保存设置。默认仅在宿主机回环地址映射 9200。局域网访问时，将以下配置写入 `.env`，其中地址需替换为服务器实际地址。重新创建两个容器才能更新端口绑定。
+
+```dotenv
+OXIDNS_MCP_BIND_ADDRESS=10.10.2.13
+OXIDNS_MCP_WEB_ORIGIN=http://10.10.2.13:9199
+OXIDNS_MCP_PUBLIC_ORIGIN=http://10.10.2.13:9200
+```
+
+```bash
+docker compose --profile mcp up -d --force-recreate oxidns-next mcp
+```
+
+在 Web 设置中使用 `http://10.10.2.13:9200/mcp` 和管理令牌，AI 客户端使用同一地址和接入令牌。HTTP 会明文传输令牌及管理数据，应仅用于可信网络，推荐使用 HTTPS 反向代理。远程浏览器可通过 SSH 转发 9199 和 9200 两个端口，在本机打开 `http://127.0.0.1:9199/`，也可按下文配置 HTTPS 反向代理。写操作默认关闭。
 
 镜像默认命令启动 DNS，指定命令 `mcp` 启动 Streamable HTTP 服务，`mcp --transport stdio` 用于标准输入输出。单独使用镜像时 DNS 探测端口默认 53，仓库 Compose 挂载的配置使用 5335，已通过 `OXIDNS_DNS_PORT` 指定。
 

@@ -1126,7 +1126,7 @@ export const enUSWebui = {
     mcpSave: "Save and apply",
     mcpSaved: "Applied. Reconnect AI clients to refresh their tool lists.",
     mcpError: "Check the endpoint, service status and OXIDNS_MCP_WEB_ORIGIN.",
-    mcpInvalidUrl: "Use an endpoint ending in /mcp and HTTPS for remote connections.",
+    mcpInvalidUrl: "Use an endpoint ending in /mcp. HTTP is limited to the current host or loopback and sends tokens unencrypted. HTTPS is recommended.",
     mcpUnauthorized: "Invalid admin token or Web management is disabled.",
     mcpInvalidDns: "Check the DNS probe IP and port.",
     backendCard: "Backend Service",
