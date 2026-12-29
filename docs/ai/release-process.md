@@ -3,8 +3,8 @@
 This file documents the repository-local workflow to follow when preparing an
 OxiDNS Next release. It is maintainer-facing guidance, not end-user documentation.
 
-The executable release contract is the active set of release, Docker, and
-custom-build workflows under `.github/workflows/`, together with Cargo
+The executable release contract is
+`.github/workflows/publish-linux-x86.yml`, together with Cargo
 manifests, packaging files, the upgrade asset selector, and release tests. This
 guide defines review order and invariants; it does not duplicate workflow job,
 target, artifact, or publication-command inventories. Changing a contract in
@@ -12,8 +12,8 @@ only one maintained surface is a release regression.
 
 ## Automatic Release
 
-Run **Release** from the repository's default branch and choose the version
-increment. The workflow commits and pushes updated release files and the Git
+Run **Release Linux x86** from the repository's default branch with
+`mode=publish` and choose the version increment. The workflow commits and pushes updated release files and the Git
 tag together. It uses the higher of the current root Cargo version and the
 repository's existing stable tags as the starting version. The root package,
 root lockfile entry, WebUI package, and release tag share the new version.
@@ -22,10 +22,13 @@ The WebUI core version comes from the highest stable tag in the upstream
 crates retain their independent versions.
 
 The same run checks out the new tag, builds the archives, smoke-tests Docker,
-publishes the GitHub Release, and publishes the multi-platform GHCR image.
-If a run stops after pushing the tag, select that tag when dispatching
-**Release** again to build the same version. The default branch must permit
-the Actions token to push the generated commit and tag.
+publishes the GitHub Release, and pushes the Linux amd64 image to GHCR.
+The versioned image, `latest` and `lastest` point to the same image.
+Use `mode=verify` to build and smoke-test without publishing, or `mode=alias`
+to refresh `lastest` from the latest published version. If a release fails
+after pushing its tag, rerun the failed jobs from the original run to keep
+the same version. The default branch must permit the Actions token to push
+the generated commit and tag.
 
 The steps below cover the manual path for releases that need curated notes
 or changes to workspace crate versions.
@@ -79,11 +82,8 @@ Do not bump a workspace crate just because the root package is being released;
 bump it only when that crate changed or its published dependency metadata must
 change.
 
-Support crates are published automatically by the release Action. During
-release preparation, update crate versions, affected dependency version
-declarations, and `Cargo.lock`; do not publish crates locally. Keep publication
-and registry checks in `.github/scripts/publish_support_crates.sh`, called by
-the release workflow, so the Action remains concise.
+Workspace crate version changes and registry publication are separate from
+the Linux x86 release workflow.
 
 ## 3. Generate Release Notes In Docs
 
@@ -123,11 +123,8 @@ overwritten during every release preparation, while Git history retains the
 previous versions. The reviewed release description therefore becomes part of
 the tagged source instead of a manual post-publication edit.
 
-Derive the required heading/version validation, delivery destinations,
-rendering rules, and length handling from `.github/workflows/release.yml` plus
-the notification scripts and tests it invokes. Use the current
-`.github/release-notes.md` and documentation release card as structural
-references instead of maintaining another template here.
+The workflow checks the release heading and adds the supported platforms and
+Docker pull command to the published notes.
 
 Keep the curated text shorter than the full documentation release notes but
 complete enough for an upgrade decision. Cover release scope, important
@@ -152,8 +149,7 @@ does not append generated sections.
 ## 5. Confirm The Release Artifact Contract
 
 Read the current build matrices, bundle inputs, archive assembly, and asset
-names directly from `.github/workflows/release.yml` and reusable packaging
-workflows. Cross-check them against `Cargo.toml` bundle definitions,
+names directly from `.github/workflows/publish-linux-x86.yml`. Cross-check them against `Cargo.toml` bundle definitions,
 `config*.yaml`, the upgrade asset selector and its tests, Docker download
 patterns, and user installation/custom-build documentation.
 
@@ -169,13 +165,6 @@ required secrets, and reusable workflow inputs from the active workflow jobs.
 Keep downstream consumers aligned with the release workflow; do not retain a
 second job inventory in this guide.
 
-The release Action publishes support crates in dependency order before
-verifying and publishing the root crate. Read crate names and versions from
-Cargo metadata, skip exact versions already published and not yanked, and
-publish only missing versions. Registry failures, malformed metadata, and
-yanked versions must fail the job rather than be treated as missing versions.
-Keep this logic in the maintained publication script rather than duplicating
-it inside the workflow.
 
 Before tagging, compare any workflow, feature, target, packaging, or upgrade
 changes against this contract. If the contract intentionally changes, update
@@ -211,11 +200,6 @@ Also verify before tagging:
   built release candidate.
 - `oxidns check` accepts the packaged full and minimal example configs under
   their corresponding bundles.
-- The local package dry-run uses the same verification policy and dependency
-  assumptions as the publish job in `.github/workflows/release.yml`. Any
-  verification bypass must be visible in the workflow, justified by the current
-  manifests, and called out as release risk; do not encode temporary dependency
-  state here.
 - No release-note claim depends on uncommitted working-tree changes.
 
 ## 7. Hand Off For Commit And Tag

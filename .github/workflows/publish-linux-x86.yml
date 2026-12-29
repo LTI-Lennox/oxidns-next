@@ -1,84 +1,266 @@
-name: Publish verified Linux x86 release
+name: Release Linux x86
 
 on:
   workflow_dispatch:
     inputs:
-      tag:
-        description: Existing OxiDNS Next release tag
-        required: true
-        type: string
-      run_id:
-        description: Release build run ID, or leave blank to publish the lastest alias for the latest release
-        required: false
-        type: string
+      mode:
+        description: Publish a Linux release, verify without publishing, or refresh the lastest alias
+        type: choice
+        options: [publish, verify, alias]
+        default: publish
+      bump:
+        description: Version increment when publishing from the default branch
+        type: choice
+        options: [patch, minor, major]
+        default: patch
+  push:
+    tags:
+      - "v*"
 
 permissions:
-  actions: read
-  contents: write
-  packages: write
+  contents: read
 
 concurrency:
   group: publish-linux-x86
   cancel-in-progress: false
 
 jobs:
-  publish:
-    if: github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch && inputs.run_id != ''
+  prepare:
+    name: Resolve release source
+    if: inputs.mode != 'alias'
     runs-on: ubuntu-latest
-    env:
-      TAG: ${{ inputs.tag }}
-      RUN_ID: ${{ inputs.run_id }}
-      GH_TOKEN: ${{ github.token }}
+    permissions:
+      contents: write
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
     steps:
-      - name: Validate release inputs
-        run: |
-          set -euo pipefail
-          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
-          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
-
-      - name: Checkout tagged source
+      - name: Checkout default branch for version bump
+        if: github.event_name == 'workflow_dispatch' && inputs.mode == 'publish' && github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
         uses: actions/checkout@v7
         with:
-          ref: refs/tags/${{ inputs.tag }}
-          fetch-depth: 2
-          persist-credentials: false
+          fetch-depth: 0
 
-      - name: Confirm build provenance
+      - name: Resolve release tag
+        id: resolve
+        env:
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          MODE: ${{ inputs.mode }}
+          BUMP: ${{ inputs.bump }}
         run: |
           set -euo pipefail
-          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" > "$RUNNER_TEMP/release-run.json"
-          jq -e --arg tagged "$(git rev-parse HEAD)" --arg parent "$(git rev-parse HEAD^)" '
-            .path == ".github/workflows/release.yml" and
-            (.head_sha == $tagged or .head_sha == $parent)
-          ' "$RUNNER_TEMP/release-run.json"
-          gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/jobs?filter=all&per_page=100" \
-            --jq '.jobs[] | select(.conclusion == "success") | .name' > "$RUNNER_TEMP/successful-release-jobs"
-          for job in \
-            'Build full x86_64-unknown-linux-gnu' \
-            'Build full x86_64-unknown-linux-musl' \
-            'Build full i686-unknown-linux-musl' \
-            'Build minimal x86_64-unknown-linux-musl' \
-            'Build standard x86_64-unknown-linux-musl'; do
-            grep -Fqx "$job" "$RUNNER_TEMP/successful-release-jobs"
-          done
-          test "$(head -n 1 RELEASE_NOTES.md)" = "# OxiDNS Next $TAG"
+          if [[ "$MODE" == verify ]]; then
+            exit 0
+          elif [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            tag="$GITHUB_REF_NAME"
+            if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::Expected a stable release tag (vMAJOR.MINOR.PATCH)"
+              exit 1
+            fi
+          elif [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            if [[ "$GITHUB_REF_NAME" != "$DEFAULT_BRANCH" ]]; then
+              echo "::error::Run from the default branch to create a release, or select an existing tag to retry."
+              exit 1
+            fi
+            git fetch --no-tags https://github.com/svenshi/oxidns.git 'refs/tags/v*:refs/upstream-release/v*'
+            tag="$(python3 .github/scripts/prepare_release.py "$BUMP")"
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            git add Cargo.toml Cargo.lock webui/package.json RELEASE_NOTES.md
+            git commit -m "chore(release): prepare $tag"
+            git tag "$tag"
+            git push --atomic origin "HEAD:refs/heads/$DEFAULT_BRANCH" "refs/tags/$tag"
+          else
+            exit 0
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
-      - name: Download verified x86_64 release bundles
+  webui:
+    name: Build WebUI
+    needs: prepare
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.tag && format('refs/tags/{0}', needs.prepare.outputs.tag) || github.sha }}
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v6
+        with:
+          version: 10
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: webui/pnpm-lock.yaml
+
+      - name: Install WebUI dependencies
+        working-directory: webui
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck WebUI
+        working-directory: webui
+        run: pnpm typecheck
+
+      - name: Test WebUI
+        working-directory: webui
+        run: pnpm test
+
+      - name: Build WebUI
+        working-directory: webui
+        run: pnpm build
+
+      - name: Upload WebUI artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: webui-dist
+          path: webui/out
+          if-no-files-found: error
+
+  build:
+    name: Build ${{ matrix.bundle }} ${{ matrix.target }}
+    needs: [prepare, webui]
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - bundle: full
+            target: x86_64-unknown-linux-gnu
+          - bundle: full
+            target: x86_64-unknown-linux-musl
+          - bundle: full
+            target: i686-unknown-linux-musl
+          - bundle: standard
+            target: x86_64-unknown-linux-musl
+          - bundle: minimal
+            target: x86_64-unknown-linux-musl
+    env:
+      TARGET: ${{ matrix.target }}
+      BUNDLE: ${{ matrix.bundle }}
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.tag && format('refs/tags/{0}', needs.prepare.outputs.tag) || github.sha }}
+          persist-credentials: false
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Rust artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}-${{ matrix.bundle }}
+
+      - name: Download WebUI
+        if: matrix.bundle != 'minimal'
         uses: actions/download-artifact@v8
         with:
-          github-token: ${{ github.token }}
-          run-id: ${{ inputs.run_id }}
-          pattern: oxidns-next-*x86_64-unknown-linux-*
+          name: webui-dist
+          path: webui/out
+
+      - name: Install cross
+        if: matrix.target != 'x86_64-unknown-linux-gnu'
+        run: cargo install cross --git https://github.com/cross-rs/cross
+
+      - name: Build binary
+        run: |
+          set -euo pipefail
+          compiler=cargo
+          if [[ "$TARGET" != x86_64-unknown-linux-gnu ]]; then
+            compiler=cross
+          fi
+          "$compiler" build --locked --release --target "$TARGET" --no-default-features --features "$BUNDLE"
+
+      - name: Build amd64 Debian package
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        run: |
+          cargo install cargo-deb --locked
+          cargo deb --no-build --target "$TARGET"
+
+      - name: Upload Debian package
+        if: matrix.target == 'x86_64-unknown-linux-gnu'
+        uses: actions/upload-artifact@v7
+        with:
+          name: oxidns-next-x86_64-unknown-linux-gnu.deb
+          path: target/debian/*.deb
+          if-no-files-found: error
+
+      - name: Run UPX
+        continue-on-error: true
+        uses: crazy-max/ghaction-upx@v4
+        with:
+          version: v5.0.2
+          files: target/${{ matrix.target }}/release/oxidns-next
+          args: -q --best --lzma
+
+      - name: Package Linux bundle
+        id: archive
+        run: |
+          set -euo pipefail
+          dir="target/$TARGET/release"
+          archive="oxidns-next-$TARGET.tar.gz"
+          if [[ "$BUNDLE" != full ]]; then
+            archive="oxidns-next-$BUNDLE-$TARGET.tar.gz"
+          fi
+          cp LICENSE "$dir/"
+          files=(oxidns-next config.yaml LICENSE)
+          if [[ "$BUNDLE" == minimal ]]; then
+            cp config.minimal.yaml "$dir/config.yaml"
+          else
+            cp config.yaml "$dir/"
+            cp -R webui/out "$dir/webui"
+            files+=(webui)
+          fi
+          tar -czf "$archive" -C "$dir" "${files[@]}"
+          echo "name=$archive" >> "$GITHUB_OUTPUT"
+
+      - name: Upload Linux bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: ${{ steps.archive.outputs.name }}
+          path: ${{ steps.archive.outputs.name }}
+          if-no-files-found: error
+
+  publish:
+    name: Verify and publish Linux x86
+    needs: [prepare, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    env:
+      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.tag && format('refs/tags/{0}', needs.prepare.outputs.tag) || github.sha }}
+          persist-credentials: false
+
+      - name: Verify release metadata
+        run: |
+          set -euo pipefail
+          version="$(python3 -c 'import tomllib; print(tomllib.load(open("Cargo.toml", "rb"))["package"]["version"])')"
+          tag="v$version"
+          if [[ -n "$RELEASE_TAG" ]]; then
+            test "$tag" = "$RELEASE_TAG"
+            test "$(head -n 1 RELEASE_NOTES.md)" = "# OxiDNS Next $tag"
+            test "$(node -p 'require("./webui/package.json").version')" = "$version"
+          fi
+          echo "TAG=$tag" >> "$GITHUB_ENV"
+          echo "IMAGE=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_ENV"
+
+      - name: Download Linux release assets
+        uses: actions/download-artifact@v8
+        with:
+          pattern: oxidns-next-*
           merge-multiple: true
-          path: artifacts
-
-      - name: Download i686 release bundle
-        uses: actions/download-artifact@v8
-        with:
-          github-token: ${{ github.token }}
-          run-id: ${{ inputs.run_id }}
-          name: oxidns-next-i686-unknown-linux-musl.tar.gz
           path: artifacts
 
       - name: Verify the five Linux tarballs
@@ -143,6 +325,7 @@ jobs:
           echo "$result"
 
       - name: Log in to GitHub Container Registry
+        if: needs.prepare.outputs.tag != ''
         uses: docker/login-action@v4
         with:
           registry: ghcr.io
@@ -150,6 +333,7 @@ jobs:
           password: ${{ github.token }}
 
       - name: Push and inspect the verified image
+        if: needs.prepare.outputs.tag != ''
         run: |
           set -euo pipefail
           docker push "$IMAGE:$TAG"
@@ -160,6 +344,7 @@ jobs:
           docker buildx imagetools inspect "$IMAGE:$TAG"
 
       - name: Prepare Linux x86 release notes
+        if: needs.prepare.outputs.tag != ''
         run: |
           {
             head -n 1 RELEASE_NOTES.md
@@ -170,10 +355,11 @@ jobs:
           } > linux-x86-release-notes.md
 
       - name: Publish GitHub Release
+        if: needs.prepare.outputs.tag != ''
         uses: softprops/action-gh-release@v3
         with:
-          name: OxiDNS Next ${{ inputs.tag }}
-          tag_name: ${{ inputs.tag }}
+          name: OxiDNS Next ${{ needs.prepare.outputs.tag }}
+          tag_name: ${{ needs.prepare.outputs.tag }}
           body_path: linux-x86-release-notes.md
           files: |
             artifacts/*.tar.gz
@@ -185,13 +371,12 @@ jobs:
 
   publish-alias:
     name: Publish lastest alias
-    if: github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch && inputs.run_id == ''
+    if: github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch && inputs.mode == 'alias'
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: write
     env:
-      TAG: ${{ inputs.tag }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - name: Log in to GitHub Container Registry
@@ -207,10 +392,10 @@ jobs:
       - name: Publish and verify alias
         run: |
           set -euo pipefail
-          latest="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
-          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$TAG" == "$latest" ]]
+          tag="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
+          [[ "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
-          source_digest="$(docker buildx imagetools inspect "$image:$TAG" --format '{{.Manifest.Digest}}')"
+          source_digest="$(docker buildx imagetools inspect "$image:$tag" --format '{{.Manifest.Digest}}')"
           [[ "$source_digest" =~ ^sha256:[0-9a-f]{64}$ ]]
           docker buildx imagetools create --prefer-index=false --tag "$image:lastest" "$image@$source_digest"
           alias_digest="$(docker buildx imagetools inspect "$image:lastest" --format '{{.Manifest.Digest}}')"
