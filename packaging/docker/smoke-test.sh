@@ -23,6 +23,7 @@ api:
     auth:
       type: accounts
       database: ./smoke-auth.sqlite
+      bootstrap_token: smoke-test-bootstrap-token
     webui:
       root: "."
 plugins:
@@ -61,7 +62,11 @@ async def check():
         assert "javascript" in (await web.get(script)).headers["content-type"]
         assert (await web.get("/api/mcp/settings")).status_code == 401
         login = (await web.post(
-            "/api/auth/bootstrap", json={"username": "smoke", "password": "smoke-test-password"}
+            "/api/auth/bootstrap", json={
+                "username": "smoke",
+                "password": "smoke-test-password",
+                "token": "smoke-test-bootstrap-token",
+            }
         )).raise_for_status().json()
         endpoint = "/api/mcp/settings"
         for attempt in range(40):
