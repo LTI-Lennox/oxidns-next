@@ -2482,7 +2482,7 @@ dependencies = [
 
 [[package]]
 name = "oxidns-next"
-version = "0.3.3"
+version = "0.3.4"
 dependencies = [
  "ahash",
  "aho-corasick",
