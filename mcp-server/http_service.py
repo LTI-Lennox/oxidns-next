@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Authenticated HTTP transport and operator settings for the MCP process."""
 
+import hashlib
 import os
 import secrets
 import tempfile
@@ -21,7 +22,19 @@ class Settings(BaseModel):
     dns_port: int = Field(ge=1, le=65535)
 
 
-def save_settings(path: Path, settings: Settings):
+class StoredSettings(Settings):
+    token_hash: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+
+
+class SettingsUpdate(Settings):
+    new_token: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
+
+
+def digest(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def save_settings(path: Path, settings: StoredSettings):
     path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as output:
         temp = Path(output.name)
@@ -41,8 +54,8 @@ def save_settings(path: Path, settings: Settings):
 def http_app(mcp, defaults, update):
     token = os.environ.get("OXIDNS_MCP_TOKEN", "")
     admin = os.environ.get("OXIDNS_MCP_ADMIN_TOKEN", "")
-    if not token or token == admin:
-        raise ValueError("Set OXIDNS_MCP_TOKEN and use a different admin token")
+    if token == admin:
+        raise ValueError("Set a client or admin token and keep them distinct")
     for value in (token, admin):
         if value and (not value.isascii() or not value.isprintable() or " " in value):
             raise ValueError("MCP tokens must be printable ASCII without spaces")
@@ -50,31 +63,56 @@ def http_app(mcp, defaults, update):
     path = Path(
         os.getenv("OXIDNS_MCP_SETTINGS", "~/.config/oxidns-next/mcp.json")
     ).expanduser()
-    current = (
-        Settings.model_validate_json(path.read_bytes()) if path.exists() else defaults
+    stored = (
+        StoredSettings.model_validate_json(path.read_bytes())
+        if path.exists()
+        else StoredSettings(**defaults.model_dump())
     )
-    if not defaults.write:
-        current = current.model_copy(update={"write": False})
+    # A rotation in the WebUI permanently supersedes the bootstrap token.
+    token_hash = stored.token_hash or (digest(token) if token else None)
+    admin_hash = digest(admin) if admin else None
+    if admin_hash and token_hash == admin_hash:
+        raise ValueError("The admin token must differ from the client token")
+    current = Settings(**stored.model_dump(exclude={"token_hash"}))
+    current.enabled = current.enabled and bool(token_hash)
+    current.write = current.write and defaults.write
     update(current)
 
     @mcp.custom_route("/settings", methods=["GET", "PUT"])
     async def settings(request):
-        nonlocal current
+        nonlocal current, stored, token_hash
         if request.method == "PUT":
             try:
-                candidate = Settings.model_validate_json(await request.body())
+                change = SettingsUpdate.model_validate_json(await request.body())
             except ValidationError:
                 return JSONResponse({"error": "invalid_settings"}, status_code=422)
-            if candidate.write and not defaults.write:
+            if change.write and not defaults.write:
                 return JSONResponse({"error": "write_disabled"}, status_code=403)
+            if change.new_token == admin or (
+                change.enabled and not (change.new_token or token_hash)
+            ):
+                return JSONResponse({"error": "invalid_token"}, status_code=422)
+            candidate = Settings(**change.model_dump(exclude={"new_token"}))
+            pending = StoredSettings(
+                **candidate.model_dump(),
+                token_hash=digest(change.new_token)
+                if change.new_token
+                else stored.token_hash,
+            )
             try:
-                save_settings(path, candidate)
+                save_settings(path, pending)
             except OSError:
                 return JSONResponse({"error": "save_failed"}, status_code=500)
             update(candidate)
+            stored = pending
+            token_hash = stored.token_hash or token_hash
             current = candidate
         return JSONResponse(
-            {**current.model_dump(mode="json"), "can_write": defaults.write},
+            {
+                **current.model_dump(mode="json"),
+                "can_write": defaults.write,
+                "has_token": bool(token_hash),
+            },
             headers={"Cache-Control": "no-store"},
         )
 
@@ -106,14 +144,17 @@ def http_app(mcp, defaults, update):
             return await app(scope, receive, send)
         headers = Headers(scope=scope)
         settings_route = scope["path"] == "/settings"
-        expected = admin if settings_route else token
+        expected = admin_hash if settings_route else token_hash
         allowed_origin = origin if settings_route else public
         if headers.get("origin") and headers["origin"] != allowed_origin:
             return await JSONResponse({"error": "invalid_origin"}, 403)(
                 scope, receive, send
             )
-        if not expected or not secrets.compare_digest(
-            headers.get("authorization", "").encode(), f"Bearer {expected}".encode()
+        scheme, _, credential = headers.get("authorization", "").partition(" ")
+        if (
+            not expected
+            or scheme.lower() != "bearer"
+            or not secrets.compare_digest(digest(credential), expected)
         ):
             return await JSONResponse(
                 {"error": "unauthorized"}, 401, headers={"WWW-Authenticate": "Bearer"}

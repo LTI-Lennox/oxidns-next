@@ -66,7 +66,7 @@ class HttpTests(unittest.IsolatedAsyncioTestCase):
         async with self.connect(update) as client:
             self.assertEqual(
                 (await client.get("/settings", headers=self.admin)).json(),
-                {**values, "can_write": False},
+                {**values, "can_write": False, "has_token": True},
             )
 
     async def test_reject_invalid_or_unauthorized_settings(self):
@@ -90,3 +90,43 @@ class HttpTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(response.status_code, 403)
             update.assert_called_once_with(self.defaults)
             self.assertFalse(self.file.exists())
+
+    async def test_rotate_disable_restart_and_reenable(self):
+        values = self.defaults.model_dump(mode="json")
+        rotated = {"Authorization": "Bearer " + "a" * 64}
+        async with self.connect(Mock()) as client:
+            response = await client.put(
+                "/settings",
+                headers=self.admin,
+                json={**values, "enabled": False, "new_token": "a" * 64},
+            )
+            self.assertTrue(response.json()["has_token"])
+            self.assertNotIn("token_hash", response.json())
+            self.assertNotIn("a" * 64, self.file.read_text())
+            self.assertEqual(
+                (await client.post("/mcp", headers=self.client)).status_code, 401
+            )
+        async with self.connect(Mock()) as client:
+            self.assertEqual(
+                (await client.post("/mcp", headers=rotated)).status_code, 403
+            )
+            self.assertEqual(
+                (await client.post("/mcp", headers=self.client)).status_code, 401
+            )
+            result = await client.put("/settings", headers=self.admin, json=values)
+            self.assertTrue(result.json()["enabled"])
+            self.assertTrue(result.json()["has_token"])
+
+    async def test_admin_only_bootstrap(self):
+        os.environ["OXIDNS_MCP_TOKEN"] = ""
+        async with self.connect(Mock()) as client:
+            result = await client.get("/settings", headers=self.admin)
+            self.assertFalse(result.json()["enabled"])
+            self.assertFalse(result.json()["has_token"])
+            values = self.defaults.model_dump(mode="json")
+            result = await client.put("/settings", headers=self.admin, json=values)
+            self.assertEqual(result.status_code, 422)
+            result = await client.put(
+                "/settings", headers=self.admin, json={**values, "new_token": "b" * 64}
+            )
+            self.assertTrue(result.json()["enabled"])

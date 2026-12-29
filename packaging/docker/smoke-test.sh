@@ -60,7 +60,16 @@ async def check():
         admin = {"Authorization": "Bearer test-admin"}
         settings = (await client.get("/settings", headers=admin)).raise_for_status().json()
         assert settings["dns_port"] == 5335 and not settings["write"]
+        values = {k: settings[k] for k in ("enabled", "write", "dns_ip", "dns_port")}
+        values.update(enabled=False, new_token="b" * 64)
+        (await client.put("/settings", headers=admin, json=values)).raise_for_status()
         client.headers["Authorization"] = "Bearer test-user"
+        assert (await client.post("/mcp")).status_code == 401
+        client.headers["Authorization"] = "Bearer " + "b" * 64
+        assert (await client.post("/mcp")).status_code == 403
+        del values["new_token"]
+        values["enabled"] = True
+        (await client.put("/settings", headers=admin, json=values)).raise_for_status()
         assert (await client.get("/settings")).status_code == 401
         async with streamable_http_client(url + "/mcp", http_client=client) as (read, write, _):
             async with ClientSession(read, write) as session:

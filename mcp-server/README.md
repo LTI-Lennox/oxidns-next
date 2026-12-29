@@ -6,7 +6,7 @@
 
 DNS 和 MCP 使用同一个镜像，分别运行在两个容器中。默认仅启动 DNS 及其数据库和缓存。先按仓库说明启动管理台，通过 `http://服务器IP:9199/` 完成账号初始化。
 
-1. 在仓库的 `.env` 中按 `.env.example` 设置 `OXIDNS_MCP_TOKEN` 和 `OXIDNS_MCP_ADMIN_TOKEN`。分别运行一次 `openssl rand -hex 32` 生成不同的值。前者交给 AI，后者仅用于 Web 设置。
+1. 运行 `openssl rand -hex 32` 生成管理令牌，在 `.env` 中设置 `OXIDNS_MCP_ADMIN_TOKEN`。可以省略 `OXIDNS_MCP_TOKEN`，此时首次启动默认关闭 AI 接入。
 2. 填入 `OXIDNS_USERNAME` 和 `OXIDNS_PASSWORD` 或有效的 `OXIDNS_SESSION`，用于访问管理 API。将 `OXIDNS_MCP_WEB_ORIGIN` 设为浏览器中管理台的实际来源，包含协议及端口。保管好 `.env`。
 3. 运行 `docker compose --profile mcp up -d`，通过 `docker compose logs mcp` 查看启动情况。使用 `docker compose stop mcp` 可以单独停用。修改环境变量后重新执行带 profile 的启动命令。
 
@@ -25,6 +25,12 @@ docker compose --profile mcp up -d --force-recreate oxidns-next mcp
 在 Web 设置中使用 `http://10.10.2.13:9200/mcp` 和管理令牌，AI 客户端使用同一地址和接入令牌。HTTP 会明文传输令牌及管理数据，应仅用于可信网络，推荐使用 HTTPS 反向代理。远程浏览器可通过 SSH 转发 9199 和 9200 两个端口，在本机打开 `http://127.0.0.1:9199/`，也可按下文配置 HTTPS 反向代理。写操作默认关闭。
 
 镜像默认命令启动 DNS，指定命令 `mcp` 启动 Streamable HTTP 服务，`mcp --transport stdio` 用于标准输入输出。单独使用镜像时 DNS 探测端口默认 53，仓库 Compose 挂载的配置使用 5335，已通过 `OXIDNS_DNS_PORT` 指定。
+
+## 在 Web 管理 AI 接入
+
+打开 **系统配置 → MCP 服务**，输入管理令牌，点击 **读取设置**。点击 **生成新令牌**，复制并妥善保管生成的 AI 接入令牌，打开 **允许 AI 接入**，点击 **保存并应用**。客户端使用 `Authorization: Bearer <AI 接入令牌>`。关闭开关并保存即可拒绝后续 AI 请求，管理接口仍可用，重新启用时可以复用原令牌。
+
+新令牌在保存成功后生效，页面随即隐藏令牌。服务只保存其 SHA-256 摘要，原令牌立即失效。已保存的令牌优先于 `OXIDNS_MCP_TOKEN`，重启后仍生效。请保留 MCP 数据卷，轮换后可从部署环境移除旧的接入令牌。管理令牌仍由部署环境提供。
 
 ## 本地 stdio 接入
 
@@ -61,7 +67,7 @@ export OXIDNS_MCP_WRITE=0
 uv run --locked --directory mcp-server server.py --transport streamable_http
 ```
 
-- AI 客户端选择 Streamable HTTP，地址填 `http://127.0.0.1:9200/mcp`，请求头填 `Authorization: Bearer <OXIDNS_MCP_TOKEN 的值>`。服务要求该令牌，使用无状态 HTTP 模式。也可以通过 `OXIDNS_MCP_TRANSPORT=streamable_http` 启动。
+- AI 客户端选择 Streamable HTTP，地址填 `http://127.0.0.1:9200/mcp`，请求头填 `Authorization: Bearer <OXIDNS_MCP_TOKEN 的值>`。也可使用网页生成并保存的令牌，使用无状态 HTTP 模式。也可以通过 `OXIDNS_MCP_TRANSPORT=streamable_http` 启动。
 - 登录更新后的 WebUI，在 **系统配置 → MCP 服务** 输入同一个接入地址和独立的 `OXIDNS_MCP_ADMIN_TOKEN`，点击 **读取设置**。该令牌与 AI 令牌必须不同。省略管理令牌时关闭设置接口。浏览器不会将令牌写入本地存储。
 - `OXIDNS_MCP_WEB_ORIGIN` 设为浏览器地址栏中的 WebUI 来源，包含协议、域名和非默认端口。浏览器访问本机服务时可能需要授予本地网络访问权限。页面通过同目录下的 `/settings` 接口读取和保存设置。
 - 点击 **保存并应用** 可立即启停 AI 接入、调整写权限和 DNS 探测 IP、端口。停用接入后管理接口仍可用。设置保存到 MCP 主机的 `~/.config/oxidns-next/mcp.json`，可用 `OXIDNS_MCP_SETTINGS` 指定其他路径。保存的设置优先于初始 DNS 环境变量。重新连接 AI 客户端可刷新工具列表。

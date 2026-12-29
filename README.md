@@ -115,9 +115,9 @@ plugins:
 
 ## MCP 服务
 
-直接访问 `http://服务器IP:9199/` 即可打开管理台，原有的 `/webui` 入口仍可用。Docker 镜像内置独立的 MCP 服务。按[部署指南](mcp-server/README.md#docker)配置令牌后，运行 `docker compose --profile mcp up -d` 即可启用。
+直接访问 `http://服务器IP:9199/` 即可打开管理台，原有的 `/webui` 入口仍可用。Docker 镜像内置独立的 MCP 服务。按[部署指南](mcp-server/README.md#docker)配置管理令牌后，运行 `docker compose --profile mcp up -d` 即可启用。
 
-支持 stdio 和 Streamable HTTP，可在系统配置中管理 HTTP 接入、写权限和 DNS 探测目标。通过 [MCP 接入指南](mcp-server/README.md) 连接 AI 客户端，测试 DNS 解析、筛选日志、追踪插件执行过程和预校验配置。启用写权限后，AI 可以新增、修改、删除和应用配置。
+支持 stdio 和 Streamable HTTP，可在系统配置中生成和更换 AI 接入令牌、启用或禁用 HTTP 接入、写权限和 DNS 探测目标。通过 [MCP 接入指南](mcp-server/README.md) 连接 AI 客户端，测试 DNS 解析、筛选日志、追踪插件执行过程和预校验配置。启用写权限后，AI 可以新增、修改、删除和应用配置。
 
 ## 查询日志存储
 

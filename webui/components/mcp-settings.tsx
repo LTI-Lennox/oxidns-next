@@ -23,6 +23,7 @@ interface McpSettings {
   enabled: boolean;
   write: boolean;
   can_write: boolean;
+  has_token?: boolean;
   dns_ip: string;
   dns_port: number;
 }
@@ -36,12 +37,14 @@ export function McpSettingsCard() {
     setEndpoint(`${window.location.protocol}//${host}:9200/mcp`);
   }, []);
   const [token, setToken] = useState("");
+  const [pendingToken, setPendingToken] = useState("");
   const [settings, setSettings] = useState<McpSettings | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
 
   function reset() {
+    setPendingToken("");
     setSettings(null);
     setError("");
     setSaved(false);
@@ -49,6 +52,13 @@ export function McpSettingsCard() {
 
   function edit(values: Partial<McpSettings>) {
     if (settings) setSettings({ ...settings, ...values });
+    setSaved(false);
+    setError("");
+  }
+
+  function generateToken() {
+    const bytes = crypto.getRandomValues(new Uint8Array(32));
+    setPendingToken(Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join(""));
     setSaved(false);
     setError("");
   }
@@ -89,6 +99,7 @@ export function McpSettingsCard() {
         body:
           save && settings
             ? JSON.stringify({
+                ...(pendingToken && { new_token: pendingToken }),
                 enabled: settings.enabled,
                 write: settings.write,
                 dns_ip: settings.dns_ip.trim(),
@@ -117,6 +128,7 @@ export function McpSettingsCard() {
         !Number.isInteger(data.dns_port)
       )
         throw new Error();
+      setPendingToken("");
       setSettings(data);
       setSaved(save);
     } catch {
@@ -164,6 +176,30 @@ export function McpSettingsCard() {
           </label>
           {settings && (
             <>
+              {settings.has_token !== undefined && (
+                <div className="space-y-2 sm:col-span-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-sm font-medium">
+                      {t(settings.has_token ? labels.mcpHasToken : labels.mcpNoToken)}
+                    </span>
+                    <Button type="button" variant="outline" onClick={generateToken}>
+                      {t(labels.mcpGenerate)}
+                    </Button>
+                  </div>
+                  {pendingToken && (
+                    <label className="block text-sm">
+                      {t(labels.mcpPending)}
+                      <Input
+                        className="mt-2 font-mono"
+                        value={pendingToken}
+                        readOnly
+                        autoComplete="off"
+                        onFocus={(event) => event.currentTarget.select()}
+                      />
+                    </label>
+                  )}
+                </div>
+              )}
               <label className="flex items-center justify-between gap-2 text-sm font-medium">
                 {t(labels.mcpEnabled)}
                 <Switch
@@ -209,6 +245,7 @@ export function McpSettingsCard() {
         <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="outline"
+            type="button"
             disabled={busy || !token || !endpoint}
             onClick={() => request(false)}
           >
@@ -216,8 +253,10 @@ export function McpSettingsCard() {
           </Button>
           {settings && (
             <Button
+              type="button"
               disabled={
                 busy ||
+                (settings.enabled && settings.has_token === false && !pendingToken) ||
                 !settings.dns_ip.trim() ||
                 !Number.isInteger(settings.dns_port) ||
                 settings.dns_port < 1 ||
