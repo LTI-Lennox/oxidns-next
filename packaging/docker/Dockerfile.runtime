@@ -1,40 +1,29 @@
-# syntax=docker/dockerfile:1
 # SPDX-FileCopyrightText: 2026 Sven Shi
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+FROM python:3.12-slim AS mcp-deps
+WORKDIR /opt/oxidns-mcp
+COPY mcp-server/pyproject.toml mcp-server/uv.lock ./
+RUN --mount=type=secret,id=ca,target=/etc/ssl/certs/ca-certificates.crt pip install --no-cache-dir uv==0.13.9 && \
+    uv sync --system-certs --locked --no-dev --no-install-project --no-cache --no-python-downloads
 
-FROM alpine:3.22 AS runtime-files
-
-RUN apk add --no-cache ca-certificates tzdata
-
-WORKDIR /etc/oxidns-next
-
-COPY .docker-dist/config.yaml /etc/oxidns-next/config.yaml
-
-RUN sed -i 's/:5335/:53/' /etc/oxidns-next/config.yaml || true
-
-FROM busybox:musl
-
+FROM python:3.12-slim
 ARG OXIDNS_NEXT_VERSION=dev
-
 WORKDIR /etc/oxidns-next
 
-COPY --from=runtime-files /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
-COPY --from=runtime-files /usr/share/zoneinfo /usr/share/zoneinfo
-COPY --from=runtime-files /usr/share/zoneinfo/UTC /etc/localtime
-COPY --from=runtime-files /tmp /tmp
-COPY --from=runtime-files /etc/oxidns-next/config.yaml /etc/oxidns-next/config.yaml
+COPY --from=mcp-deps /opt/oxidns-mcp/.venv /opt/oxidns-mcp/.venv
+COPY mcp-server/server.py mcp-server/http_service.py /opt/oxidns-mcp/
+COPY --chmod=0755 packaging/docker/entrypoint.sh /usr/local/bin/entrypoint
 COPY --chmod=0755 .docker-dist/oxidns-next /usr/local/bin/oxidns-next
 COPY .docker-dist/webui /etc/oxidns-next/webui
 COPY .docker-dist/LICENSE /usr/share/licenses/oxidns-next/LICENSE
+COPY .docker-dist/config.yaml /etc/oxidns-next/config.yaml
+RUN sed -i 's/:5335/:53/' /etc/oxidns-next/config.yaml
 
 ENV OXIDNS_NEXT_VERSION=${OXIDNS_NEXT_VERSION}
 ENV SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 ENV TZ=UTC
 
-EXPOSE 53/udp
-EXPOSE 53/tcp
-EXPOSE 9199/tcp
-
-ENTRYPOINT ["/usr/local/bin/oxidns-next"]
+EXPOSE 53/udp 53/tcp 9199/tcp 9200/tcp
+ENTRYPOINT ["/usr/local/bin/entrypoint"]
 CMD ["start", "-c", "/etc/oxidns-next/config.yaml", "-d", "/etc/oxidns-next"]

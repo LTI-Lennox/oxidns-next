@@ -45,7 +45,7 @@ services:
       - backend
 
   oxidns-next:
-    image: ghcr.io/ciallothu/oxidns-next:latest
+    image: &oxidns_image ${OXIDNS_NEXT_IMAGE:-ghcr.io/lti-lennox/oxidns-next:latest}
     restart: unless-stopped
     depends_on:
       postgres:
@@ -56,6 +56,7 @@ services:
       - "53:5335/udp"
       - "53:5335/tcp"
       - "9199:9199/tcp"
+      - "127.0.0.1:9200:9200/tcp"
     environment:
       # Export this variable only for the first start. After creating the
       # administrator, unset it and recreate the container.
@@ -69,7 +70,31 @@ services:
       - default
       - backend
 
+  mcp:
+    image: *oxidns_image
+    profiles: ["mcp"]
+    command: ["mcp"]
+    restart: unless-stopped
+    network_mode: service:oxidns-next
+    depends_on:
+      oxidns-next:
+        condition: service_started
+        restart: true
+    environment:
+      - OXIDNS_USERNAME
+      - OXIDNS_PASSWORD
+      - OXIDNS_SESSION
+      - OXIDNS_MCP_TOKEN
+      - OXIDNS_MCP_ADMIN_TOKEN
+      - OXIDNS_MCP_PUBLIC_ORIGIN
+      - OXIDNS_MCP_WEB_ORIGIN=${OXIDNS_MCP_WEB_ORIGIN:-http://127.0.0.1:9199}
+      - OXIDNS_MCP_WRITE=${OXIDNS_MCP_WRITE:-0}
+      - OXIDNS_DNS_PORT=5335
+    volumes:
+      - oxidns_mcp_data:/etc/oxidns-next/data
+
 volumes:
+  oxidns_mcp_data:
   oxidns_postgres_data:
 
 networks:

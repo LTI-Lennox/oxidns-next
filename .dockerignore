@@ -8,3 +8,8 @@ webui
 benchmarks
 *.log
 *.tmp
+
+.env
+data
+mcp-server/.venv
+mcp-server/__pycache__

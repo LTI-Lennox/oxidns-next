@@ -323,6 +323,7 @@ jobs:
             exit 1
           fi
           echo "$result"
+          bash packaging/docker/smoke-test.sh "$IMAGE:$TAG"
 
       - name: Log in to GitHub Container Registry
         if: needs.prepare.outputs.tag != ''

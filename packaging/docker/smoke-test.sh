@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-3.0-or-later
+set -euo pipefail
+image=${1:?image required}
+config=$(mktemp)
+dns="oxidns-smoke-$$"
+mcp="oxidns-mcp-smoke-$$"
+cleanup() {
+    if (( $? != 0 )); then
+        docker logs "$dns" || true
+        docker logs "$mcp" || true
+    fi
+    docker rm -f "$mcp" "$dns" >/dev/null
+    rm -f "$config"
+}
+trap cleanup EXIT
+
+# Exercise a package directory containing webui/ and a private sibling file.
+cat > "$config" <<'YAML'
+api:
+  http:
+    listen: ":9199"
+    webui:
+      root: "."
+plugins:
+  - tag: main_sequence
+    type: sequence
+    args:
+      - exec: reject 3
+  - tag: udp
+    type: udp_server
+    args:
+      entry: main_sequence
+      listen: "127.0.0.1:5335"
+YAML
+docker run -d --name "$dns" -v "$config:/etc/oxidns-next/config.yaml:ro" "$image"
+docker run -d --name "$mcp" --network "container:$dns" \
+    -e OXIDNS_MCP_TOKEN=test-user -e OXIDNS_MCP_ADMIN_TOKEN=test-admin \
+    -e OXIDNS_DNS_PORT=5335 "$image" mcp
+docker exec -i "$mcp" /opt/oxidns-mcp/.venv/bin/python - <<'PY'
+import asyncio
+import re
+import httpx
+from mcp import ClientSession
+from mcp.client.streamable_http import streamable_http_client
+
+
+async def check():
+    async with httpx.AsyncClient(base_url="http://127.0.0.1:9199") as web:
+        home = (await web.get("/")).raise_for_status().content
+        assert home == (await web.get("/webui")).content
+        assert home != (await web.get("/settings")).raise_for_status().content
+        assert b"main_sequence" not in (await web.get("/config.yaml")).content
+        script = re.search(rb'src="(/_next/[^"]+\.js)"', home)[1].decode()
+        assert "javascript" in (await web.get(script)).headers["content-type"]
+
+    url = "http://127.0.0.1:9200"
+    async with httpx.AsyncClient(base_url=url, transport=httpx.AsyncHTTPTransport(retries=5)) as client:
+        assert (await client.post("/mcp")).status_code == 401
+        admin = {"Authorization": "Bearer test-admin"}
+        settings = (await client.get("/settings", headers=admin)).raise_for_status().json()
+        assert settings["dns_port"] == 5335 and not settings["write"]
+        client.headers["Authorization"] = "Bearer test-user"
+        assert (await client.get("/settings")).status_code == 401
+        async with streamable_http_client(url + "/mcp", http_client=client) as (read, write, _):
+            async with ClientSession(read, write) as session:
+                await session.initialize()
+                result = await session.call_tool("dns_lookup", {"name": "test.invalid"})
+                assert not result.isError and "NXDOMAIN" in result.content[0].text, result
+
+
+asyncio.run(check())
+PY
+docker stop "$mcp" >/dev/null
+docker exec "$dns" python -c 'from urllib.request import urlopen; urlopen("http://127.0.0.1:9199/")'

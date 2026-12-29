@@ -2,6 +2,18 @@
 
 服务支持 stdio 和 Streamable HTTP 两种传输方式。它通过管理 API 连接 OxiDNS Next，使用单独指定的 DNS 监听地址发起解析测试。已在完整版本 v0.3.1 上验证。需要启用管理 API，历史查询和追踪还需要在入口序列最前面配置 `query_recorder`。
 
+## Docker
+
+DNS 和 MCP 使用同一个镜像，分别运行在两个容器中。默认仅启动 DNS 及其数据库和缓存。先按仓库说明启动管理台，通过 `http://服务器IP:9199/` 完成账号初始化。
+
+1. 在仓库的 `.env` 中按 `.env.example` 设置 `OXIDNS_MCP_TOKEN` 和 `OXIDNS_MCP_ADMIN_TOKEN`。分别运行一次 `openssl rand -hex 32` 生成不同的值。前者交给 AI，后者仅用于 Web 设置。
+2. 填入 `OXIDNS_USERNAME` 和 `OXIDNS_PASSWORD` 或有效的 `OXIDNS_SESSION`，用于访问管理 API。将 `OXIDNS_MCP_WEB_ORIGIN` 设为浏览器中管理台的实际来源，包含协议及端口。保管好 `.env`。
+3. 运行 `docker compose --profile mcp up -d`，通过 `docker compose logs mcp` 查看启动情况。使用 `docker compose stop mcp` 可以单独停用。修改环境变量后重新执行带 profile 的启动命令。
+
+MCP 容器通过共享网络访问管理 API 和 DNS 的回环地址，单独使用持久卷保存设置。宿主机仅在回环地址映射 9200，接入地址为 `http://127.0.0.1:9200/mcp`。远程浏览器可通过 SSH 转发 9199 和 9200 两个端口，在本机打开 `http://127.0.0.1:9199/`，也可按下文配置 HTTPS 反向代理。写操作默认关闭。
+
+镜像默认命令启动 DNS，指定命令 `mcp` 启动 Streamable HTTP 服务，`mcp --transport stdio` 用于标准输入输出。单独使用镜像时 DNS 探测端口默认 53，仓库 Compose 挂载的配置使用 5335，已通过 `OXIDNS_DNS_PORT` 指定。
+
 ## 本地 stdio 接入
 
 安装 Python 3.11+ 和 [uv](https://docs.astral.sh/uv/)，在仓库根目录执行 `uv sync --locked --project mcp-server`。将下面的配置合并到 MCP 客户端，替换路径、地址和端口。通过客户端的环境变量或密钥管理功能向子进程传入 `OXIDNS_USERNAME` 和 `OXIDNS_PASSWORD`。启用双因素认证或使用单点登录时，可改用已登录会话的 `OXIDNS_SESSION`，其值是 `oxidns_next_session` Cookie 的内容。会话过期后需更新并重启 MCP 进程。

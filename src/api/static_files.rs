@@ -41,10 +41,13 @@ impl StaticFileServer {
             ));
         }
 
-        Ok(Self {
-            root: PathBuf::from(root),
-            index,
-        })
+        // Some installations point at the package directory. Serve the export
+        // itself so / and /_next resolve together and sibling config stays private.
+        let mut root = PathBuf::from(root);
+        if !root.join(&index).is_file() && root.join("webui").join(&index).is_file() {
+            root.push("webui");
+        }
+        Ok(Self { root, index })
     }
 
     pub(super) async fn handle(&self, request: Request<Bytes>) -> ApiResponse {
