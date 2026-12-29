@@ -9,7 +9,7 @@ members = [
 
 [package]
 name = "oxidns-next"
-version = "0.3.5"
+version = "0.3.6"
 edition = "2024"
 authors = ["Sven Shi <isvenshi@gmail.com>", "ciallothu <ciallothu@users.noreply.github.com>"]
 description = "A high-performance, plugin-driven DNS server with a secure management console."
