@@ -10,6 +10,26 @@ guide defines review order and invariants; it does not duplicate workflow job,
 target, artifact, or publication-command inventories. Changing a contract in
 only one maintained surface is a release regression.
 
+## Automatic Release
+
+Run **Release** from the repository's default branch and choose the version
+increment. The workflow commits and pushes updated release files and the Git
+tag together. It uses the higher of the current root Cargo version and the
+repository's existing stable tags as the starting version. The root package,
+root lockfile entry, WebUI package, and release tag share the new version.
+The WebUI core version comes from the highest stable tag in the upstream
+`svenshi/oxidns` history already merged into the release commit. Workspace
+crates retain their independent versions.
+
+The same run checks out the new tag, builds the archives, smoke-tests Docker,
+publishes the GitHub Release, and publishes the multi-platform GHCR image.
+If a run stops after pushing the tag, select that tag when dispatching
+**Release** again to build the same version. The default branch must permit
+the Actions token to push the generated commit and tag.
+
+The steps below cover the manual path for releases that need curated notes
+or changes to workspace crate versions.
+
 ## 1. Build The Release Story From Tags
 
 Start from the latest release tag and use the changes since that tag as the

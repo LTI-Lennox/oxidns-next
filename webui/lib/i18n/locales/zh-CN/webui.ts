@@ -59,6 +59,7 @@ export const zhCNWebui = {
     now: "此刻",
   },
   shell: {
+    versions: "Web {web} · 内核 {core}",
     console: "控制台",
     navigation: "导航",
     dashboard: "仪表盘",

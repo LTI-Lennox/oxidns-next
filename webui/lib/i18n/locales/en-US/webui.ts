@@ -63,6 +63,7 @@ export const enUSWebui = {
     now: "Now",
   },
   shell: {
+    versions: "Web {web} · Core {core}",
     console: "Console",
     navigation: "Navigation",
     dashboard: "Dashboard",

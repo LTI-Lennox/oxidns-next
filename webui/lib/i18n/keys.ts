@@ -59,6 +59,7 @@ export const WEBUI = {
     now: "webui.dateTime.now",
   },
   shell: {
+    versions: "webui.shell.versions",
     console: "webui.shell.console",
     navigation: "webui.shell.navigation",
     dashboard: "webui.shell.dashboard",

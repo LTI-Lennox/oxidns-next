@@ -15,6 +15,9 @@ on:
 
   workflow_call:
     inputs:
+      LATEST:
+        default: false
+        type: boolean
       OXIDNS_NEXT_VERSION:
         required: false
         type: string
@@ -28,7 +31,6 @@ permissions:
   packages: write
 
 env:
-  IMAGE_NAME_GHCR: ghcr.io/${{ github.repository }}
   RUNTIME_DOCKERFILE: ./packaging/docker/Dockerfile.runtime
 
 jobs:
@@ -38,6 +40,7 @@ jobs:
     outputs:
       push: ${{ steps.vars.outputs.push }}
       version: ${{ steps.vars.outputs.version }}
+      image: ${{ steps.vars.outputs.image }}
       tags: ${{ steps.meta.outputs.tags }}
       labels: ${{ steps.meta.outputs.labels }}
       json: ${{ steps.meta.outputs.json }}
@@ -45,50 +48,40 @@ jobs:
       - name: Compute vars
         id: vars
         shell: bash
+        env:
+          PUSH: ${{ inputs.PUSH }}
+          VERSION: ${{ inputs.OXIDNS_NEXT_VERSION || github.ref_name }}
         run: |
           set -euo pipefail
-
-          if [[ "${{ github.event_name }}" == "pull_request" ]]; then
-            PUSH=false
-          elif [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-            if [[ "${{ inputs.PUSH }}" == "true" ]]; then
-              PUSH=true
-            else
-              PUSH=false
-            fi
-          else
-            PUSH=true
+          if [[ ! "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Expected a stable OxiDNS Next release tag (vMAJOR.MINOR.PATCH)"
+            exit 1
           fi
-          echo "push=${PUSH}" >> "$GITHUB_OUTPUT"
+          echo "push=$PUSH" >> "$GITHUB_OUTPUT"
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "image=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
 
-          VERSION="${{ inputs.OXIDNS_NEXT_VERSION }}"
-          if [[ -z "${VERSION}" ]]; then
-            if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
-              VERSION="${GITHUB_REF_NAME}"
-            elif [[ "${{ github.event_name }}" == "workflow_dispatch" ]]; then
-              echo "workflow_dispatch requires OXIDNS_NEXT_VERSION or a tag ref"
-              exit 1
-            else
-              VERSION="${GITHUB_SHA}"
-            fi
-          fi
-          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+      - name: Checkout tagged source for image metadata
+        uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ steps.vars.outputs.version }}
+          persist-credentials: false
 
       - name: Extract image metadata
         id: meta
         uses: docker/metadata-action@v6
         with:
           images: |
-            ${{ env.IMAGE_NAME_GHCR }}
+            ${{ steps.vars.outputs.image }}
+          context: git
+          flavor: latest=false
           tags: |
-            type=ref,event=branch
-            type=ref,event=pr
-            type=raw,value=${{ steps.vars.outputs.version }},enable=${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/') }}
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=semver,pattern={{major}}
+            type=raw,value=${{ steps.vars.outputs.version }}
+            type=semver,pattern={{version}},value=${{ steps.vars.outputs.version }}
+            type=semver,pattern={{major}}.{{minor}},value=${{ steps.vars.outputs.version }}
+            type=semver,pattern={{major}},value=${{ steps.vars.outputs.version }}
             type=sha
-            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/') }}
+            type=raw,value=latest,enable=${{ inputs.LATEST || github.ref_type == 'tag' }}
 
   build-amd64:
     name: Build amd64
@@ -97,12 +90,15 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ needs.prepare.outputs.version }}
 
       - name: Set up Buildx
         uses: docker/setup-buildx-action@v4
 
       - name: Download amd64 release bundle
         env:
+          VERSION: ${{ needs.prepare.outputs.version }}
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
@@ -110,7 +106,7 @@ jobs:
           rm -rf .docker-dist /tmp/oxidns-next-release
           mkdir -p .docker-dist /tmp/oxidns-next-release
 
-          gh release download "${{ needs.prepare.outputs.version }}" \
+          gh release download "$VERSION" \
             --repo "${{ github.repository }}" \
             --pattern "oxidns-next-x86_64-unknown-linux-musl.tar.gz" \
             --dir /tmp/oxidns-next-release
@@ -166,7 +162,7 @@ jobs:
           file: ${{ env.RUNTIME_DOCKERFILE }}
           platforms: linux/amd64
           labels: ${{ needs.prepare.outputs.labels }}
-          outputs: type=image,"name=${{ env.IMAGE_NAME_GHCR }}",push-by-digest=true,name-canonical=true,push=true
+          outputs: type=image,"name=${{ needs.prepare.outputs.image }}",push-by-digest=true,name-canonical=true,push=true
           provenance: false
           sbom: false
           cache-from: type=gha,scope=oxidns-next-amd64
@@ -199,6 +195,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ needs.prepare.outputs.version }}
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v4
@@ -208,6 +206,7 @@ jobs:
 
       - name: Download arm64 release bundle
         env:
+          VERSION: ${{ needs.prepare.outputs.version }}
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
@@ -215,7 +214,7 @@ jobs:
           rm -rf .docker-dist /tmp/oxidns-next-release
           mkdir -p .docker-dist /tmp/oxidns-next-release
 
-          gh release download "${{ needs.prepare.outputs.version }}" \
+          gh release download "$VERSION" \
             --repo "${{ github.repository }}" \
             --pattern "oxidns-next-aarch64-unknown-linux-musl.tar.gz" \
             --dir /tmp/oxidns-next-release
@@ -271,7 +270,7 @@ jobs:
           file: ${{ env.RUNTIME_DOCKERFILE }}
           platforms: linux/arm64
           labels: ${{ needs.prepare.outputs.labels }}
-          outputs: type=image,"name=${{ env.IMAGE_NAME_GHCR }}",push-by-digest=true,name-canonical=true,push=true
+          outputs: type=image,"name=${{ needs.prepare.outputs.image }}",push-by-digest=true,name-canonical=true,push=true
           provenance: false
           sbom: false
           cache-from: type=gha,scope=oxidns-next-arm64
@@ -304,6 +303,8 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ needs.prepare.outputs.version }}
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v4
@@ -313,6 +314,7 @@ jobs:
 
       - name: Download armv7 release bundle
         env:
+          VERSION: ${{ needs.prepare.outputs.version }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         shell: bash
         run: |
@@ -320,7 +322,7 @@ jobs:
           rm -rf .docker-dist /tmp/oxidns-next-release
           mkdir -p .docker-dist /tmp/oxidns-next-release
 
-          gh release download "${{ needs.prepare.outputs.version }}" \
+          gh release download "$VERSION" \
             --repo "${{ github.repository }}" \
             --pattern "oxidns-next-armv7-unknown-linux-musleabihf.tar.gz" \
             --dir /tmp/oxidns-next-release
@@ -354,7 +356,7 @@ jobs:
           cache-from: type=gha,scope=oxidns-next-armv7
           cache-to: type=gha,mode=max,scope=oxidns-next-armv7
           build-args: |
-            OXIDNS_VERSION=${{ needs.prepare.outputs.version }}
+            OXIDNS_NEXT_VERSION=${{ needs.prepare.outputs.version }}
 
       - name: Smoke test armv7 image
         if: needs.prepare.outputs.push != 'true'
@@ -376,13 +378,13 @@ jobs:
           file: ${{ env.RUNTIME_DOCKERFILE }}
           platforms: linux/arm/v7
           labels: ${{ needs.prepare.outputs.labels }}
-          outputs: type=image,"name=${{ env.IMAGE_NAME_GHCR }}",push-by-digest=true,name-canonical=true,push=true
+          outputs: type=image,"name=${{ needs.prepare.outputs.image }}",push-by-digest=true,name-canonical=true,push=true
           provenance: false
           sbom: false
           cache-from: type=gha,scope=oxidns-next-armv7
           cache-to: type=gha,mode=max,scope=oxidns-next-armv7
           build-args: |
-            OXIDNS_VERSION=${{ needs.prepare.outputs.version }}
+            OXIDNS_NEXT_VERSION=${{ needs.prepare.outputs.version }}
 
       - name: Export digest
         if: needs.prepare.outputs.push == 'true'

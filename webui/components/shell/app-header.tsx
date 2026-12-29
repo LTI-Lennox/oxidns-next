@@ -5,6 +5,7 @@
 
 "use client";
 
+import webPackage from "@/package.json";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { SidebarTrigger } from "@/components/ui/sidebar";
@@ -63,15 +64,15 @@ export function AppHeader({ title, breadcrumbs = [] }: AppHeaderProps) {
   const showNavigation = !editorMode;
 
   return (
-    <header className="flex h-14 shrink-0 items-center gap-3 border-b px-4">
+    <header className="grid min-h-14 shrink-0 grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-1.5 border-b px-2 py-1 sm:gap-x-3 sm:px-4">
       {showNavigation ? (
         <>
-          <div className="flex min-w-0 items-center gap-2.5">
+          <div className="flex items-center md:row-span-2">
             <SidebarTrigger className="rounded-md text-muted-foreground hover:text-foreground" />
           </div>
-          <Breadcrumb className="min-w-0 flex-1">
+          <Breadcrumb className="min-w-0 md:self-end">
             <BreadcrumbList className="gap-2 text-[13px]">
-              <BreadcrumbItem>
+              <BreadcrumbItem className="hidden sm:inline-flex">
                 <BreadcrumbLink asChild className="text-foreground/70">
                   <Link href="/">OxiDNS Next</Link>
                 </BreadcrumbLink>
@@ -79,7 +80,7 @@ export function AppHeader({ title, breadcrumbs = [] }: AppHeaderProps) {
               {breadcrumbs.map((crumb, i) => (
                 <span key={i} className="contents">
                   <BreadcrumbSeparator />
-                  <BreadcrumbItem>
+                  <BreadcrumbItem className="min-w-0 [overflow-wrap:anywhere]">
                     {crumb.href ? (
                       <BreadcrumbLink asChild className="text-foreground/70">
                         <Link href={crumb.href}>{crumb.label}</Link>
@@ -90,20 +91,28 @@ export function AppHeader({ title, breadcrumbs = [] }: AppHeaderProps) {
                   </BreadcrumbItem>
                 </span>
               ))}
-              <BreadcrumbSeparator />
-              <BreadcrumbItem>
+              <BreadcrumbSeparator className="hidden sm:block" />
+              <BreadcrumbItem className="min-w-0 [overflow-wrap:anywhere]">
                 <BreadcrumbPage>{title}</BreadcrumbPage>
               </BreadcrumbItem>
             </BreadcrumbList>
           </Breadcrumb>
         </>
       ) : (
-        <div className="min-w-0 flex-1">
-          <h1 className="text-sm font-medium text-foreground">{title}</h1>
+        <div className="col-span-2 min-w-0 md:self-end">
+          <h1 className="text-sm font-medium text-foreground [overflow-wrap:anywhere]">
+            {title}
+          </h1>
         </div>
       )}
 
-      <div className="ml-auto flex items-center gap-2">
+      <div className="col-span-full row-start-2 text-xs text-muted-foreground tabular-nums [overflow-wrap:anywhere] md:col-span-1 md:col-start-2 md:self-start">
+        {t(WEBUI.shell.versions, {
+          web: `v${webPackage.version}`,
+          core: webPackage.upstreamCoreVersion,
+        })}
+      </div>
+      <div className="col-start-3 row-start-1 ml-auto flex items-center gap-2 md:row-span-2">
         <ConfigSyncControl />
         {showUpgradeNotice && (
           <Tooltip>
