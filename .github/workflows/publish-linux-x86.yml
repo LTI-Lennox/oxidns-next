@@ -81,29 +81,45 @@ jobs:
           name: oxidns-next-i686-unknown-linux-musl.tar.gz
           path: artifacts
 
-      - name: Verify archives and Docker image
+      - name: Verify the five Linux tarballs
         run: |
-          set -euo pipefail
+          set -Eeuo pipefail
+          trap 'echo "::error::Archive verification failed for ${asset:-unknown} at line $LINENO ($BASH_COMMAND)"' ERR
           for asset in \
             oxidns-next-x86_64-unknown-linux-gnu.tar.gz \
-            oxidns-next-x86_64-unknown-linux-gnu.deb \
             oxidns-next-x86_64-unknown-linux-musl.tar.gz \
             oxidns-next-i686-unknown-linux-musl.tar.gz \
             oxidns-next-minimal-x86_64-unknown-linux-musl.tar.gz \
             oxidns-next-standard-x86_64-unknown-linux-musl.tar.gz; do
             test -s "artifacts/$asset"
-            if [[ "$asset" == *.tar.gz ]]; then
-              dir="$(mktemp -d)"
-              tar -xzf "artifacts/$asset" -C "$dir"
-              version="$("$dir/oxidns-next" --version)"
-              echo "$asset: $version"
-              read -r binary actual_version bundle <<< "$version"
-              [[ "$binary" == oxidns-next && "$actual_version" == "${TAG#v}" ]]
-            else
-              version="$(dpkg-deb -f "artifacts/$asset" Version)"
-              [[ "$version" == "${TAG#v}" || "$version" == "${TAG#v}-"* ]]
-            fi
+            dir="$(mktemp -d)"
+            tar -xzf "artifacts/$asset" -C "$dir"
+            version="$("$dir/oxidns-next" --version)"
+            echo "$asset: $version"
+            read -r binary actual_version bundle <<< "$version"
+            [[ "$binary" == oxidns-next && "$actual_version" == "${TAG#v}" ]]
           done
+
+      - name: Verify the Debian package
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          debs=(artifacts/*.deb)
+          if [[ ${#debs[@]} != 1 ]]; then
+            echo "::error::Expected one amd64 Debian package, found ${#debs[@]}"
+            exit 1
+          fi
+          test "$(dpkg-deb -f "${debs[0]}" Architecture)" = amd64
+          version="$(dpkg-deb -f "${debs[0]}" Version)"
+          if [[ "$version" != "${TAG#v}" && "$version" != "${TAG#v}-"* ]]; then
+            echo "::error::Unexpected Debian package version $version"
+            exit 1
+          fi
+
+      - name: Build and smoke test amd64 image
+        run: |
+          set -Eeuo pipefail
+          trap 'echo "::error::Docker verification failed at line $LINENO ($BASH_COMMAND)"' ERR
           mkdir -p .docker-dist
           tar -xzf artifacts/oxidns-next-x86_64-unknown-linux-musl.tar.gz -C .docker-dist
           docker build --platform linux/amd64 \
