@@ -8,8 +8,8 @@ on:
         required: true
         type: string
       run_id:
-        description: Release workflow run that built the Linux x86 archives
-        required: true
+        description: Release build run ID, or leave blank to publish the lastest alias for the latest release
+        required: false
         type: string
 
 permissions:
@@ -23,7 +23,7 @@ concurrency:
 
 jobs:
   publish:
-    if: github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch
+    if: github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch && inputs.run_id != ''
     runs-on: ubuntu-latest
     env:
       TAG: ${{ inputs.tag }}
@@ -153,8 +153,10 @@ jobs:
         run: |
           set -euo pipefail
           docker push "$IMAGE:$TAG"
-          docker tag "$IMAGE:$TAG" "$IMAGE:latest"
-          docker push "$IMAGE:latest"
+          for alias in latest lastest; do
+            docker tag "$IMAGE:$TAG" "$IMAGE:$alias"
+            docker push "$IMAGE:$alias"
+          done
           docker buildx imagetools inspect "$IMAGE:$TAG"
 
       - name: Prepare Linux x86 release notes
@@ -180,3 +182,37 @@ jobs:
           generate_release_notes: false
           make_latest: true
           draft: false
+
+  publish-alias:
+    name: Publish lastest alias
+    if: github.ref_type == 'branch' && github.ref_name == github.event.repository.default_branch && inputs.run_id == ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      TAG: ${{ inputs.tag }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Set up Buildx
+        uses: docker/setup-buildx-action@v4
+
+      - name: Publish and verify alias
+        run: |
+          set -euo pipefail
+          latest="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
+          [[ "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ && "$TAG" == "$latest" ]]
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          source_digest="$(docker buildx imagetools inspect "$image:$TAG" --format '{{.Manifest.Digest}}')"
+          [[ "$source_digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          docker buildx imagetools create --prefer-index=false --tag "$image:lastest" "$image@$source_digest"
+          alias_digest="$(docker buildx imagetools inspect "$image:lastest" --format '{{.Manifest.Digest}}')"
+          [[ "$source_digest" == "$alias_digest" ]]
+          printf 'Verified `%s:lastest` at `%s`\n' "$image" "$alias_digest" >> "$GITHUB_STEP_SUMMARY"

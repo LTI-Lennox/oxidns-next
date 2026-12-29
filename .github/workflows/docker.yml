@@ -82,6 +82,7 @@ jobs:
             type=semver,pattern={{major}},value=${{ steps.vars.outputs.version }}
             type=sha
             type=raw,value=latest,enable=${{ inputs.LATEST || github.ref_type == 'tag' }}
+            type=raw,value=lastest,enable=${{ inputs.LATEST || github.ref_type == 'tag' }}
 
   build-amd64:
     name: Build amd64
