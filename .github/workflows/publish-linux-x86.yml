@@ -60,7 +60,7 @@ jobs:
             'Build full i686-unknown-linux-musl' \
             'Build minimal x86_64-unknown-linux-musl' \
             'Build standard x86_64-unknown-linux-musl'; do
-            rg -Fqx "$job" "$RUNNER_TEMP/successful-release-jobs"
+            grep -Fqx "$job" "$RUNNER_TEMP/successful-release-jobs"
           done
           test "$(head -n 1 RELEASE_NOTES.md)" = "# OxiDNS Next $TAG"
 
@@ -97,7 +97,8 @@ jobs:
               tar -xzf "artifacts/$asset" -C "$dir"
               version="$("$dir/oxidns-next" --version)"
               echo "$asset: $version"
-              [[ "$version" == *" ${TAG#v}" ]]
+              read -r binary actual_version bundle <<< "$version"
+              [[ "$binary" == oxidns-next && "$actual_version" == "${TAG#v}" ]]
             else
               version="$(dpkg-deb -f "artifacts/$asset" Version)"
               [[ "$version" == "${TAG#v}" || "$version" == "${TAG#v}-"* ]]
@@ -113,7 +114,8 @@ jobs:
             --label "org.opencontainers.image.version=$TAG" \
             --tag "$IMAGE:$TAG" .
           version="$(docker run --rm "$IMAGE:$TAG" --version)"
-          [[ "$version" == *" ${TAG#v}" ]]
+          read -r binary actual_version bundle <<< "$version"
+          [[ "$binary" == oxidns-next && "$actual_version" == "${TAG#v}" ]]
           docker run --rm --entrypoint test "$IMAGE:$TAG" -s /etc/oxidns-next/webui/index.html
           docker run --rm "$IMAGE:$TAG" check -c /etc/oxidns-next/config.yaml
 
