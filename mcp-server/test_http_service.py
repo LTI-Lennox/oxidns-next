@@ -66,7 +66,12 @@ class HttpTests(unittest.IsolatedAsyncioTestCase):
         async with self.connect(update) as client:
             self.assertEqual(
                 (await client.get("/settings", headers=self.admin)).json(),
-                {**values, "can_write": False, "has_token": True},
+                {
+                    **values,
+                    "can_write": False,
+                    "has_token": True,
+                    "has_admin_token": True,
+                },
             )
 
     async def test_reject_invalid_or_unauthorized_settings(self):

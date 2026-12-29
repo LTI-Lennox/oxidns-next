@@ -1114,7 +1114,8 @@ export const enUSWebui = {
   },
   settings: {
     mcpTitle: "MCP server",
-    mcpDesc: "Connect to the standalone Streamable HTTP service. The admin token stays on this page. AI clients use a separate access token.",
+    mcpDesc: "Use your Web session to manage MCP. The admin token is for direct settings API calls. AI clients use a separate access token.",
+    mcpGenerateAdmin: "Generate MCP admin token",
     mcpUrl: "MCP endpoint",
     mcpAdmin: "MCP admin token",
     mcpHasToken: "AI access token configured",
@@ -1129,7 +1130,7 @@ export const enUSWebui = {
     mcpLoad: "Load settings",
     mcpSave: "Save and apply",
     mcpSaved: "Applied. Reconnect AI clients to refresh their tool lists.",
-    mcpError: "Check the endpoint, service status and OXIDNS_MCP_WEB_ORIGIN.",
+    mcpError: "Could not load or save MCP settings. Check your Web session and confirm the MCP service is running on port 9200 on the same host.",
     mcpInvalidUrl: "Use an endpoint ending in /mcp. HTTP is limited to the current host or loopback and sends tokens unencrypted. HTTPS is recommended.",
     mcpUnauthorized: "Invalid admin token or Web management is disabled.",
     mcpInvalidDns: "Check the DNS probe IP and port.",

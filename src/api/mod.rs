@@ -30,6 +30,7 @@ mod handler;
 pub mod health;
 mod hub;
 pub mod logs;
+mod mcp;
 #[cfg(feature = "metrics")]
 mod metrics;
 pub(crate) mod query;
@@ -70,6 +71,7 @@ use crate::infra::error::Result;
 pub fn register_builtin_routes() -> Result<()> {
     if let Some(register) = global_api_register() {
         auth::register_builtin_routes(&register, register.auth_service())?;
+        mcp::register_routes(&register)?;
         health::register_builtin_routes(&register, register.health_state())?;
         #[cfg(feature = "metrics")]
         metrics::register_builtin_routes(&register)?;

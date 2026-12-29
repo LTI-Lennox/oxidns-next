@@ -441,13 +441,16 @@ async def main():
         if args.transport == "stdio":
             await mcp.run_stdio_async()
         elif args.transport in ("streamable_http", "streamable-http"):
-            app = http_app(mcp, defaults, update_settings)
+            app = http_app(
+                mcp, defaults, update_settings, str(api.client.base_url).rstrip("/")
+            )
             config = uvicorn.Config(
                 app,
                 host=os.getenv("OXIDNS_MCP_HOST", "127.0.0.1"),
                 port=int(os.getenv("OXIDNS_MCP_PORT", "9200")),
                 access_log=False,
                 ws="none",
+                proxy_headers=False,
             )
             await uvicorn.Server(config).serve()
         else:

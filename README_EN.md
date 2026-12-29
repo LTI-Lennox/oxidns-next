@@ -115,7 +115,7 @@ Top-level fields configure the application. Every item under `plugins` has a uni
 
 ## MCP server
 
-Open the WebUI at `http://SERVER_IP:9199/` or use the existing `/webui` URL. The image includes a separate MCP service. Configure OXIDNS_MCP_ADMIN_TOKEN and management credentials in `.env` as shown in `.env.example`, then run `docker compose --profile mcp up -d`. In WebUI settings, load the MCP settings with the admin token, generate and copy an AI token, enable access and save. The read-only endpoint defaults to `http://127.0.0.1:9200/mcp`. Use `docker compose stop mcp` to stop it independently.
+Open the WebUI at `http://SERVER_IP:9199/` or use the existing `/webui` URL. The image includes a separate MCP service. Configure management credentials in `.env` as shown in `.env.example`, then run `docker compose --profile mcp up -d`. In WebUI settings, generate and copy an AI token, enable access and save. You can also generate an admin token for direct settings API access. The read-only endpoint defaults to `http://127.0.0.1:9200/mcp`. Use `docker compose stop mcp` to stop it independently.
 
 Use the [MCP server](mcp-server/README.md) over stdio or Streamable HTTP to probe DNS, filter logs, trace plugin execution and preview configuration changes. The WebUI settings page manages HTTP access, write permissions and the DNS probe target. Set `OXIDNS_MCP_WRITE=1` to allow editing and applying settings.
 

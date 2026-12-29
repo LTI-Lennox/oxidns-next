@@ -1031,6 +1031,7 @@ export const WEBUI = {
   },
   settings: {
     mcpTitle: "webui.settings.mcpTitle",
+    mcpGenerateAdmin: "webui.settings.mcpGenerateAdmin",
     mcpDesc: "webui.settings.mcpDesc",
     mcpUrl: "webui.settings.mcpUrl",
     mcpAdmin: "webui.settings.mcpAdmin",

@@ -20,6 +20,9 @@ cat > "$config" <<'YAML'
 api:
   http:
     listen: ":9199"
+    auth:
+      type: accounts
+      database: ./smoke-auth.sqlite
     webui:
       root: "."
 plugins:
@@ -53,11 +56,25 @@ async def check():
         assert b"main_sequence" not in (await web.get("/config.yaml")).content
         script = re.search(rb'src="(/_next/[^"]+\.js)"', home)[1].decode()
         assert "javascript" in (await web.get(script)).headers["content-type"]
+        assert (await web.get("/api/mcp/settings")).status_code == 401
+        login = (await web.post(
+            "/api/auth/bootstrap", json={"username": "smoke", "password": "smoke-test-password"}
+        )).raise_for_status().json()
+        endpoint = "/api/mcp/settings"
+        settings = (await web.get(endpoint)).raise_for_status().json()
+        assert settings["has_admin_token"]
+        values = {k: settings[k] for k in ("enabled", "write", "dns_ip", "dns_port")}
+        values["new_admin_token"] = "a" * 64
+        assert (await web.put(endpoint, json=values)).status_code == 403
+        response = await web.put(endpoint, json=values, headers={"X-CSRF-Token": login["csrf_token"]})
+        assert response.raise_for_status().json()["has_admin_token"]
+        assert "a" * 64 not in response.text
 
     url = "http://127.0.0.1:9200"
     async with httpx.AsyncClient(base_url=url, transport=httpx.AsyncHTTPTransport(retries=5)) as client:
         assert (await client.post("/mcp")).status_code == 401
-        admin = {"Authorization": "Bearer test-admin"}
+        assert (await client.get("/settings", headers={"Authorization": "Bearer test-admin"})).status_code == 401
+        admin = {"Authorization": "Bearer " + "a" * 64}
         settings = (await client.get("/settings", headers=admin)).raise_for_status().json()
         assert settings["dns_port"] == 5335 and not settings["write"]
         values = {k: settings[k] for k in ("enabled", "write", "dns_ip", "dns_port")}

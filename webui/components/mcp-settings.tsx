@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
+import { apiFetch, readApiResponseBody } from "@/lib/api-client";
 import { WEBUI } from "@/lib/i18n";
 import { useI18n } from "@/lib/i18n/provider";
 
@@ -23,7 +24,8 @@ interface McpSettings {
   enabled: boolean;
   write: boolean;
   can_write: boolean;
-  has_token?: boolean;
+  has_token: boolean;
+  has_admin_token: boolean;
   dns_ip: string;
   dns_port: number;
 }
@@ -31,24 +33,12 @@ interface McpSettings {
 export function McpSettingsCard() {
   const { t } = useI18n();
   const labels = WEBUI.settings;
-  const [endpoint, setEndpoint] = useState("http://127.0.0.1:9200/mcp");
-  useEffect(() => {
-    const host = window.location.hostname;
-    setEndpoint(`${window.location.protocol}//${host}:9200/mcp`);
-  }, []);
-  const [token, setToken] = useState("");
+  const [pendingAdminToken, setPendingAdminToken] = useState("");
   const [pendingToken, setPendingToken] = useState("");
   const [settings, setSettings] = useState<McpSettings | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
-
-  function reset() {
-    setPendingToken("");
-    setSettings(null);
-    setError("");
-    setSaved(false);
-  }
 
   function edit(values: Partial<McpSettings>) {
     if (settings) setSettings({ ...settings, ...values });
@@ -56,50 +46,52 @@ export function McpSettingsCard() {
     setError("");
   }
 
-  function generateToken() {
+  function generateToken(setToken: (value: string) => void) {
     const bytes = crypto.getRandomValues(new Uint8Array(32));
-    setPendingToken(Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join(""));
+    setToken(
+      Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join(""),
+    );
     setSaved(false);
     setError("");
   }
 
+  useEffect(() => {
+    const controller = new AbortController();
+    setBusy(true);
+    apiFetch("/mcp/settings", { signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) throw new Error();
+        const data = await readApiResponseBody<McpSettings>(response, (value) =>
+          value.json(),
+        );
+        if (!controller.signal.aborted) setSettings(data);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setError(t(labels.mcpError));
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setBusy(false);
+      });
+    return () => controller.abort();
+  }, [labels.mcpError, t]);
+
   async function request(save: boolean) {
+    if (save && !settings) return;
     setBusy(true);
     setSaved(false);
     setError("");
     try {
-      const url = URL.parse(endpoint);
-      if (
-        !url ||
-        url.username ||
-        url.password ||
-        url.search ||
-        url.hash ||
-        !url.pathname.endsWith("/mcp") ||
-        !(
-          url.protocol === "https:" ||
-          (url.protocol === "http:" &&
-            (url.hostname === window.location.hostname ||
-              ["localhost", "127.0.0.1", "[::1]"].includes(url.hostname)))
-        )
-      ) {
-        setError(t(labels.mcpInvalidUrl));
-        return;
-      }
-      const response = await fetch(new URL("settings", url), {
+      const response = await apiFetch("/mcp/settings", {
         method: save ? "PUT" : "GET",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          ...(save && { "Content-Type": "application/json" }),
-        },
-        credentials: "omit",
-        redirect: "error",
-        cache: "no-store",
+        headers: save ? { "Content-Type": "application/json" } : {},
         signal: AbortSignal.timeout(10000),
         body:
           save && settings
             ? JSON.stringify({
                 ...(pendingToken && { new_token: pendingToken }),
+                ...(pendingAdminToken && {
+                  new_admin_token: pendingAdminToken,
+                }),
                 enabled: settings.enabled,
                 write: settings.write,
                 dns_ip: settings.dns_ip.trim(),
@@ -119,7 +111,9 @@ export function McpSettingsCard() {
         );
         return;
       }
-      const data: McpSettings = await response.json();
+      const data = await readApiResponseBody<McpSettings>(response, (value) =>
+        value.json(),
+      );
       if (
         typeof data.enabled !== "boolean" ||
         typeof data.write !== "boolean" ||
@@ -128,6 +122,7 @@ export function McpSettingsCard() {
         !Number.isInteger(data.dns_port)
       )
         throw new Error();
+      setPendingAdminToken("");
       setPendingToken("");
       setSettings(data);
       setSaved(save);
@@ -149,40 +144,46 @@ export function McpSettingsCard() {
       </CardHeader>
       <CardContent className="space-y-4">
         <fieldset disabled={busy} className="grid min-w-0 gap-4 sm:grid-cols-2">
-          <label className="space-y-2 text-sm font-medium">
-            {t(labels.mcpUrl)}
-            <Input
-              className="mt-2 font-mono"
-              value={endpoint}
-              onChange={(e) => {
-                reset();
-                setToken("");
-                setEndpoint(e.target.value);
-              }}
-            />
-          </label>
-          <label className="space-y-2 text-sm font-medium">
-            {t(labels.mcpAdmin)}
-            <Input
-              className="mt-2"
-              type="password"
-              autoComplete="off"
-              value={token}
-              onChange={(e) => {
-                reset();
-                setToken(e.target.value);
-              }}
-            />
-          </label>
+          <div className="space-y-2 sm:col-span-2">
+            <Button
+              type="button"
+              variant="outline"
+              disabled={!settings}
+              onClick={() => generateToken(setPendingAdminToken)}
+            >
+              {t(labels.mcpGenerateAdmin)}
+            </Button>
+            {pendingAdminToken && (
+              <label className="block text-sm">
+                {t(labels.mcpPending)}
+                <Input
+                  aria-label={t(labels.mcpAdmin)}
+                  className="mt-2 font-mono"
+                  value={pendingAdminToken}
+                  readOnly
+                  autoComplete="off"
+                  onFocus={(event) => event.currentTarget.select()}
+                />
+              </label>
+            )}
+          </div>
           {settings && (
             <>
               {settings.has_token !== undefined && (
                 <div className="space-y-2 sm:col-span-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-sm font-medium">
-                      {t(settings.has_token ? labels.mcpHasToken : labels.mcpNoToken)}
+                      {t(
+                        settings.has_token
+                          ? labels.mcpHasToken
+                          : labels.mcpNoToken,
+                      )}
                     </span>
-                    <Button type="button" variant="outline" onClick={generateToken}>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => generateToken(setPendingToken)}
+                    >
                       {t(labels.mcpGenerate)}
                     </Button>
                   </div>
@@ -246,27 +247,28 @@ export function McpSettingsCard() {
           <Button
             variant="outline"
             type="button"
-            disabled={busy || !token || !endpoint}
+            disabled={busy}
             onClick={() => request(false)}
           >
             {t(labels.mcpLoad)}
           </Button>
-          {settings && (
-            <Button
-              type="button"
-              disabled={
-                busy ||
-                (settings.enabled && settings.has_token === false && !pendingToken) ||
-                !settings.dns_ip.trim() ||
-                !Number.isInteger(settings.dns_port) ||
-                settings.dns_port < 1 ||
-                settings.dns_port > 65535
-              }
-              onClick={() => request(true)}
-            >
-              {t(labels.mcpSave)}
-            </Button>
-          )}
+          <Button
+            type="button"
+            disabled={
+              busy ||
+              !settings ||
+              (settings.enabled &&
+                settings.has_token === false &&
+                !pendingToken) ||
+              !settings.dns_ip.trim() ||
+              !Number.isInteger(settings.dns_port) ||
+              settings.dns_port < 1 ||
+              settings.dns_port > 65535
+            }
+            onClick={() => request(true)}
+          >
+            {t(labels.mcpSave)}
+          </Button>
           {saved && (
             <span role="status" className="text-sm text-muted-foreground">
               {t(labels.mcpSaved)}

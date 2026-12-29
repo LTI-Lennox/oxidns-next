@@ -1060,7 +1060,8 @@ export const zhCNWebui = {
   },
   settings: {
     mcpTitle: "MCP 服务",
-    mcpDesc: "连接独立运行的 Streamable HTTP 服务。管理令牌仅在本页使用，AI 客户端使用单独的接入令牌。",
+    mcpDesc: "使用当前 Web 登录会话管理 MCP。管理令牌用于直接调用设置接口，AI 客户端使用单独的接入令牌。",
+    mcpGenerateAdmin: "生成 MCP 管理令牌",
     mcpUrl: "MCP 接入地址",
     mcpAdmin: "MCP 管理令牌",
     mcpHasToken: "AI 接入令牌已配置",
@@ -1075,7 +1076,7 @@ export const zhCNWebui = {
     mcpLoad: "读取设置",
     mcpSave: "保存并应用",
     mcpSaved: "已应用，工具列表变更后请重新连接 AI 客户端。",
-    mcpError: "无法完成请求，请检查服务地址、服务状态和 OXIDNS_MCP_WEB_ORIGIN。",
+    mcpError: "无法读取或保存 MCP 设置。请检查 Web 登录状态，以及独立 MCP 服务是否在同一主机的 9200 端口运行。",
     mcpInvalidUrl: "地址须以 /mcp 结尾。HTTP 仅允许当前网页主机或本机，令牌会明文传输，建议使用 HTTPS。",
     mcpUnauthorized: "管理令牌无效或未启用 Web 管理。",
     mcpInvalidDns: "请检查 DNS 探测 IP 和端口。",
