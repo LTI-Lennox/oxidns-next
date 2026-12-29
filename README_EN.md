@@ -115,7 +115,7 @@ Top-level fields configure the application. Every item under `plugins` has a uni
 
 ## MCP server
 
-Use the [stdio MCP server](mcp-server/README.md) to probe DNS, filter logs, trace plugin execution and preview configuration changes. Set `OXIDNS_MCP_WRITE=1` to enable adding, editing, removing and applying settings.
+Use the [MCP server](mcp-server/README.md) over stdio or Streamable HTTP to probe DNS, filter logs, trace plugin execution and preview configuration changes. The WebUI settings page manages HTTP access, write permissions and the DNS probe target. Set `OXIDNS_MCP_WRITE=1` to allow editing and applying settings.
 
 ## Query-History Storage
 

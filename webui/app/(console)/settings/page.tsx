@@ -7,6 +7,7 @@
 
 import { useEffect, useState } from "react";
 import { AppHeader } from "@/components/shell/app-header";
+import { McpSettingsCard } from "@/components/mcp-settings";
 import { SecuritySettings } from "@/components/auth/security-settings";
 import { useAppStore } from "@/lib/store";
 import { useAuthStore } from "@/lib/auth-store";
@@ -818,6 +819,8 @@ export default function SettingsPage() {
               </div>
             </CardContent>
           </Card>
+
+          {isConnected && <McpSettingsCard key={authSessionGeneration} />}
 
           {isConnected && (
             <SecuritySettings key={authSessionGeneration} />

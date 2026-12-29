@@ -3,7 +3,9 @@ name = "oxidns-next-mcp"
 version = "0.1.0"
 requires-python = ">=3.11"
 dependencies = [
-    "mcp>=1.25,<2",
+    "mcp>=1.30,<2",
+    "starlette>=0.48,<2",
+    "uvicorn>=0.35,<1",
     "httpx>=0.28,<1",
     "dnspython>=2.7,<3",
     "ruamel.yaml>=0.18.10,<0.20",

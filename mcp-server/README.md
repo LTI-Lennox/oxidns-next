@@ -1,8 +1,8 @@
 # OxiDNS Next MCP
 
-这个 stdio 服务由 MCP 客户端在本地启动。它通过管理 API 连接 OxiDNS Next，使用单独指定的 DNS 监听地址发起解析测试。已在完整版本 v0.3.1 上验证。需要启用管理 API，历史查询和追踪还需要在入口序列最前面配置 `query_recorder`。
+服务支持 stdio 和 Streamable HTTP 两种传输方式。它通过管理 API 连接 OxiDNS Next，使用单独指定的 DNS 监听地址发起解析测试。已在完整版本 v0.3.1 上验证。需要启用管理 API，历史查询和追踪还需要在入口序列最前面配置 `query_recorder`。
 
-## 接入
+## 本地 stdio 接入
 
 安装 Python 3.11+ 和 [uv](https://docs.astral.sh/uv/)，在仓库根目录执行 `uv sync --locked --project mcp-server`。将下面的配置合并到 MCP 客户端，替换路径、地址和端口。通过客户端的环境变量或密钥管理功能向子进程传入 `OXIDNS_USERNAME` 和 `OXIDNS_PASSWORD`。启用双因素认证或使用单点登录时，可改用已登录会话的 `OXIDNS_SESSION`，其值是 `oxidns_next_session` Cookie 的内容。会话过期后需更新并重启 MCP 进程。
 
@@ -24,6 +24,25 @@
 ```
 
 示例展示默认值。远程管理请用 HTTPS 或本地隧道。DNS 地址需从 MCP 客户端所在机器可达，Docker 部署填写映射到宿主机的端口。客户端每次启动独立的 stdio 进程，无需开放额外的 HTTP 端口。
+
+## Streamable HTTP 与 Web 设置
+
+在运行 MCP 服务的机器上配置上文的管理 API 账号或会话。HTTP 模式由独立进程提供，WebUI 和 AI 客户端都需要能访问该进程。在仓库根目录执行以下命令。请将两枚令牌分别保存在密钥管理器中，重启时复用。
+
+```bash
+export OXIDNS_MCP_TOKEN="$(openssl rand -hex 32)"
+export OXIDNS_MCP_ADMIN_TOKEN="$(openssl rand -hex 32)"
+export OXIDNS_MCP_WEB_ORIGIN="http://127.0.0.1:9199"
+export OXIDNS_MCP_WRITE=0
+uv run --locked --directory mcp-server server.py --transport streamable_http
+```
+
+- AI 客户端选择 Streamable HTTP，地址填 `http://127.0.0.1:9200/mcp`，请求头填 `Authorization: Bearer <OXIDNS_MCP_TOKEN 的值>`。服务要求该令牌，使用无状态 HTTP 模式。也可以通过 `OXIDNS_MCP_TRANSPORT=streamable_http` 启动。
+- 登录更新后的 WebUI，在 **系统配置 → MCP 服务** 输入同一个接入地址和独立的 `OXIDNS_MCP_ADMIN_TOKEN`，点击 **读取设置**。该令牌与 AI 令牌必须不同。省略管理令牌时关闭设置接口。浏览器不会将令牌写入本地存储。
+- `OXIDNS_MCP_WEB_ORIGIN` 设为浏览器地址栏中的 WebUI 来源，包含协议、域名和非默认端口。浏览器访问本机服务时可能需要授予本地网络访问权限。页面通过同目录下的 `/settings` 接口读取和保存设置。
+- 点击 **保存并应用** 可立即启停 AI 接入、调整写权限和 DNS 探测 IP、端口。停用接入后管理接口仍可用。设置保存到 MCP 主机的 `~/.config/oxidns-next/mcp.json`，可用 `OXIDNS_MCP_SETTINGS` 指定其他路径。保存的设置优先于初始 DNS 环境变量。重新连接 AI 客户端可刷新工具列表。
+- 写权限默认关闭。`OXIDNS_MCP_WRITE=1` 允许 Web 管理写权限，首次启动且无设置文件时同时开启写入。设为 `0` 时强制只读。该 Web 面板管理 HTTP 进程，stdio 进程沿用各自的启动参数。
+- `OXIDNS_MCP_HOST` 和 `OXIDNS_MCP_PORT` 默认是 `127.0.0.1` 和 `9200`。远程访问请通过 HTTPS 反向代理暴露 `/mcp` 和 `/settings`，保留 Host 与 Authorization 请求头并关闭响应缓冲。设置 `OXIDNS_MCP_PUBLIC_ORIGIN=https://mcp.example.org` 允许对应外部主机。客户端与 WebUI 中使用 `https://mcp.example.org/mcp`。所有持有 AI 令牌的客户端共享该服务的管理 API 身份与权限。
 
 ## 排障
 

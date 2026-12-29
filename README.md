@@ -115,7 +115,7 @@ plugins:
 
 ## MCP 服务
 
-通过 [MCP 接入指南](mcp-server/README.md) 连接 AI 客户端，测试 DNS 解析、筛选日志、追踪插件执行过程和预校验配置。启用写权限后，AI 可以新增、修改、删除和应用配置。
+支持 stdio 和 Streamable HTTP，可在系统配置中管理 HTTP 接入、写权限和 DNS 探测目标。通过 [MCP 接入指南](mcp-server/README.md) 连接 AI 客户端，测试 DNS 解析、筛选日志、追踪插件执行过程和预校验配置。启用写权限后，AI 可以新增、修改、删除和应用配置。
 
 ## 查询日志存储
 
