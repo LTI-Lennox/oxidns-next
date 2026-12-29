@@ -133,7 +133,14 @@ jobs:
           read -r binary actual_version bundle <<< "$version"
           [[ "$binary" == oxidns-next && "$actual_version" == "${TAG#v}" ]]
           docker run --rm --entrypoint test "$IMAGE:$TAG" -s /etc/oxidns-next/webui/index.html
-          docker run --rm "$IMAGE:$TAG" check -c /etc/oxidns-next/config.yaml
+          if ! result="$(docker run --rm \
+            -e OXIDNS_NEXT_REDIS_URL=redis://127.0.0.1:6379/ \
+            -e OXIDNS_NEXT_QUERY_DATABASE_URL=postgres://oxidns@127.0.0.1:5432/oxidns \
+            "$IMAGE:$TAG" check -c /etc/oxidns-next/config.yaml 2>&1)"; then
+            echo "::error::${result//$'\n'/'%0A'}"
+            exit 1
+          fi
+          echo "$result"
 
       - name: Log in to GitHub Container Registry
         uses: docker/login-action@v4
@@ -155,6 +162,7 @@ jobs:
           {
             head -n 1 RELEASE_NOTES.md
             printf '\n本次发布提供 Linux x86_64、i686 安装包以及 Linux amd64 Docker 镜像。\n\n'
+            printf '默认配置需要设置 `OXIDNS_NEXT_REDIS_URL` 和 `OXIDNS_NEXT_QUERY_DATABASE_URL`。\n\n'
             printf '`docker pull %s:%s`\n' "$IMAGE" "$TAG"
             tail -n +2 RELEASE_NOTES.md
           } > linux-x86-release-notes.md
