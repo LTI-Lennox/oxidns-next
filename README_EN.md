@@ -113,6 +113,10 @@ plugins:
 
 Top-level fields configure the application. Every item under `plugins` has a unique `tag` of at most 255 characters, a plugin `type`, and optional `args`. A `sequence` calls another plugin with `$tag`. Put `query_recorder` first in an entry sequence to capture the complete request and response. Relative paths use the directory selected by `-d/--working-dir`.
 
+## MCP server
+
+Use the [stdio MCP server](mcp-server/README.md) to probe DNS, filter logs, trace plugin execution and preview configuration changes. Set `OXIDNS_MCP_WRITE=1` to enable adding, editing, removing and applying settings.
+
 ## Query-History Storage
 
 SQLite is a lightweight, zero-dependency option for a custom single-node configuration. The repository-root production Compose stack uses PostgreSQL by default, with MySQL fully supported as well:

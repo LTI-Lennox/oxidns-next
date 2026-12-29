@@ -113,6 +113,10 @@ plugins:
 
 顶层字段负责全局设置，`plugins` 中的每一项都由唯一且不超过 255 个字符的 `tag`、插件 `type` 和可选 `args` 组成。`sequence` 通过 `$tag` 调用其他插件。`query_recorder` 应放在入口 sequence 的第一步，才能记录完整请求与响应。相对路径统一以 `-d/--working-dir` 指定的工作目录为基准。
 
+## MCP 服务
+
+通过 [MCP 接入指南](mcp-server/README.md) 连接 AI 客户端，测试 DNS 解析、筛选日志、追踪插件执行过程和预校验配置。启用写权限后，AI 可以新增、修改、删除和应用配置。
+
 ## 查询日志存储
 
 SQLite 是无需额外服务的轻量选项，适合自定义的单机配置；仓库根目录的 Compose 生产部署默认使用 PostgreSQL，MySQL 也完整支持：
