@@ -4,31 +4,19 @@
 
 ## Docker
 
-DNS 和 MCP 使用同一个镜像，分别运行在两个容器中。默认仅启动 DNS 及其数据库和缓存。先按仓库说明启动管理台，通过 `http://服务器IP:9199/` 完成账号初始化。
+镜像启动 DNS 时会同时启动独立的 MCP 进程。运行 `docker compose up -d` 后，在 `http://服务器IP:9199/` 登录管理员账号，并打开 **系统配置 → MCP 服务**。初次启动没有 AI 接入令牌时，AI 接入默认关闭。
 
-1. 首次部署可省略两个 MCP 令牌。启动 MCP 容器后，登录 WebUI 生成所需令牌。首次启动且尚无接入令牌时，AI 接入默认关闭。
-2. 填入 `OXIDNS_USERNAME` 和 `OXIDNS_PASSWORD` 或有效的 `OXIDNS_SESSION`，用于访问管理 API。将 `OXIDNS_MCP_WEB_ORIGIN` 设为浏览器中管理台的实际来源，包含协议及端口。保管好 `.env`。
-3. 运行 `docker compose --profile mcp up -d`，通过 `docker compose logs mcp` 查看启动情况。使用 `docker compose stop mcp` 可以单独停用。修改环境变量后重新执行带 profile 的启动命令。
+从旧版 Compose 升级时，先用旧配置运行 `docker compose --profile mcp stop mcp`，避免旧容器继续占用 9200。更新为新版 `docker-compose.yml` 后拉取镜像并运行 `docker compose up -d`。新版沿用 `oxidns_mcp_data` 卷。
 
-MCP 容器通过共享网络访问管理 API 和 DNS 的回环地址，单独使用持久卷保存设置。默认仅在宿主机回环地址映射 9200。局域网访问时，将以下配置写入 `.env`，其中地址需替换为服务器实际地址。重新创建两个容器才能更新端口绑定。
+使用直连部署时，Docker 需发布 9200 端口才能让局域网客户端访问 MCP。仓库 Compose 默认映射此端口。仅允许本机访问时可将宿主机绑定地址限制为 `127.0.0.1`。Web 设置通过 9199 端口连接，对浏览器无需另外开放 9200。单独使用镜像时，将 `/etc/oxidns-next/data` 放在持久卷上可保留设置。
 
-```dotenv
-OXIDNS_MCP_BIND_ADDRESS=10.10.2.13
-OXIDNS_MCP_WEB_ORIGIN=http://10.10.2.13:9199
-OXIDNS_MCP_PUBLIC_ORIGIN=http://10.10.2.13:9200
-```
-
-```bash
-docker compose --profile mcp up -d --force-recreate oxidns-next mcp
-```
-
-AI 客户端使用 `http://10.10.2.13:9200/mcp` 和 AI 接入令牌。Web 设置经由 OxiDNS 管理 API 访问同机的 MCP 端口。HTTP 会明文传输令牌及管理数据，应仅用于可信网络，推荐使用 HTTPS 反向代理。远程浏览器可通过 SSH 转发 9199 和 9200 两个端口，在本机打开 `http://127.0.0.1:9199/`，也可按下文配置 HTTPS 反向代理。写操作默认关闭。
-
-镜像默认命令启动 DNS，指定命令 `mcp` 启动 Streamable HTTP 服务，`mcp --transport stdio` 用于标准输入输出。单独使用镜像时 DNS 探测端口默认 53，仓库 Compose 挂载的配置使用 5335，已通过 `OXIDNS_DNS_PORT` 指定。
+若需要单独运行 MCP，设置 `OXIDNS_MCP_EXTERNAL_SERVICE=1` 启动 DNS 容器，并在同一网络命名空间用镜像命令 `mcp` 启动独立服务。命令 `mcp --transport stdio` 可用于标准输入输出。镜像默认 DNS 探测端口为 53，仓库 Compose 使用 5335。
 
 ## 在 Web 管理 AI 接入
 
-打开 **系统配置 → MCP 服务**，页面会通过当前 Web 登录会话加载设置。点击 **生成 MCP 管理令牌** 可以为直接调用设置接口的客户端创建令牌。点击 **生成新令牌**，复制并妥善保管生成的 AI 接入令牌，打开 **允许 AI 接入**，点击 **保存并应用**。客户端使用 `Authorization: Bearer <AI 接入令牌>`。关闭开关并保存即可拒绝后续 AI 请求，管理接口仍可用，重新启用时可以复用原令牌。
+打开 **系统配置 → MCP 服务**，页面会通过当前 Web 登录会话加载设置。点击 **生成 MCP 管理令牌** 可以为直接调用设置接口的客户端创建令牌。点击 **生成新令牌**，复制并妥善保管生成的 AI 接入令牌，打开 **允许 AI 接入**，点击 **保存并应用**。客户端使用 `Authorization: Bearer <AI 接入令牌>`。
+
+在同一卡片输入 **MCP 对外来源**（如 `http://10.10.2.13:9200`），客户端使用该地址加 `/mcp`。配置 **管理 API 用户名和密码** 后，MCP 可访问日志、服务状态和配置接口。密码保存在服务端的 MCP 数据卷中，页面不会重新显示。Web 保留的写入开关可以开启或关闭 AI 修改权限。关闭开关并保存即可拒绝后续 AI 请求，管理接口仍可用，重新启用时可以复用原令牌。
 
 新令牌在保存成功后生效，页面随即隐藏令牌。服务只保存其 SHA-256 摘要，原令牌立即失效。已保存的令牌优先于对应的环境变量，重启后仍生效。请保留 MCP 数据卷。
 

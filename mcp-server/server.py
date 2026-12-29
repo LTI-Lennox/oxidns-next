@@ -43,34 +43,43 @@ class Management:
         self.client = httpx.AsyncClient(base_url=url, timeout=15, trust_env=False)
         self.lock = asyncio.Lock()
         self.csrf = None
+        self.credentials = None
+
+    def configure_credentials(self, credentials):
+        self.credentials = credentials
+        self.client.cookies.clear()
+        self.csrf = None
 
     async def authenticate(self):
         async with self.lock:
             if self.csrf is not None:
                 return
-            session = os.getenv("OXIDNS_SESSION")
+            credentials = self.credentials
+            session = None if credentials else os.getenv("OXIDNS_SESSION")
+            username = (
+                credentials.username if credentials else os.getenv("OXIDNS_USERNAME")
+            )
+            password = (
+                credentials.password if credentials else os.getenv("OXIDNS_PASSWORD")
+            )
             if session:
                 self.client.cookies.set("oxidns_next_session", session)
             response = await self.client.get("auth/session")
             response.raise_for_status()
             data = response.json()
-            if (
-                not data["authenticated"]
-                and not session
-                and os.getenv("OXIDNS_PASSWORD")
-            ):
+            if not data["authenticated"] and not session and username and password:
                 response = await self.client.post(
                     "auth/login",
                     json={
-                        "username": os.environ["OXIDNS_USERNAME"],
-                        "password": os.environ["OXIDNS_PASSWORD"],
+                        "username": username,
+                        "password": password,
                     },
                 )
                 response.raise_for_status()
                 data = response.json()
             if not data.get("authenticated"):
                 raise ValueError(
-                    "Sign in through WebUI and supply OXIDNS_SESSION, or check account credentials"
+                    "Configure the MCP management API credentials in WebUI"
                 )
             self.csrf = data["csrf_token"]
 
@@ -442,7 +451,11 @@ async def main():
             await mcp.run_stdio_async()
         elif args.transport in ("streamable_http", "streamable-http"):
             app = http_app(
-                mcp, defaults, update_settings, str(api.client.base_url).rstrip("/")
+                mcp,
+                defaults,
+                update_settings,
+                str(api.client.base_url).rstrip("/"),
+                api.configure_credentials,
             )
             config = uvicorn.Config(
                 app,

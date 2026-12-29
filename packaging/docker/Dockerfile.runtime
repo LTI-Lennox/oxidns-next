@@ -13,6 +13,7 @@ WORKDIR /etc/oxidns-next
 
 COPY --from=mcp-deps /opt/oxidns-mcp/.venv /opt/oxidns-mcp/.venv
 COPY mcp-server/server.py mcp-server/http_service.py /opt/oxidns-mcp/
+COPY packaging/docker/supervise.py /opt/oxidns-mcp/
 COPY --chmod=0755 packaging/docker/entrypoint.sh /usr/local/bin/entrypoint
 COPY --chmod=0755 .docker-dist/oxidns-next /usr/local/bin/oxidns-next
 COPY .docker-dist/webui /etc/oxidns-next/webui

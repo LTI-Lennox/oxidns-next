@@ -71,6 +71,8 @@ class HttpTests(unittest.IsolatedAsyncioTestCase):
                     "can_write": False,
                     "has_token": True,
                     "has_admin_token": True,
+                    "public_origin": "",
+                    "has_management": False,
                 },
             )
 

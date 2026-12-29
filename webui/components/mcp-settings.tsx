@@ -26,6 +26,8 @@ interface McpSettings {
   can_write: boolean;
   has_token: boolean;
   has_admin_token: boolean;
+  public_origin?: string;
+  has_management?: boolean;
   dns_ip: string;
   dns_port: number;
 }
@@ -36,6 +38,9 @@ export function McpSettingsCard() {
   const [pendingAdminToken, setPendingAdminToken] = useState("");
   const [pendingToken, setPendingToken] = useState("");
   const [settings, setSettings] = useState<McpSettings | null>(null);
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [clearManagement, setClearManagement] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [saved, setSaved] = useState(false);
@@ -92,6 +97,14 @@ export function McpSettingsCard() {
                 ...(pendingAdminToken && {
                   new_admin_token: pendingAdminToken,
                 }),
+                ...(settings.public_origin !== undefined && {
+                  public_origin: settings.public_origin.trim(),
+                }),
+                ...(username.trim() &&
+                  password && {
+                    management: { username: username.trim(), password },
+                  }),
+                ...(clearManagement && { clear_management: true }),
                 enabled: settings.enabled,
                 write: settings.write,
                 dns_ip: settings.dns_ip.trim(),
@@ -105,7 +118,7 @@ export function McpSettingsCard() {
             response.status === 401
               ? labels.mcpUnauthorized
               : response.status === 422
-                ? labels.mcpInvalidDns
+                ? labels.mcpInvalidSettings
                 : labels.mcpError,
           ),
         );
@@ -122,6 +135,9 @@ export function McpSettingsCard() {
         !Number.isInteger(data.dns_port)
       )
         throw new Error();
+      setUsername("");
+      setPassword("");
+      setClearManagement(false);
       setPendingAdminToken("");
       setPendingToken("");
       setSettings(data);
@@ -221,6 +237,63 @@ export function McpSettingsCard() {
                   {t(labels.mcpWriteLocked)}
                 </p>
               )}
+              {settings.public_origin !== undefined && (
+                <>
+                  <label className="sm:col-span-2 text-sm font-medium">
+                    {t(labels.mcpPublicOrigin)}
+                    <Input
+                      className="mt-2"
+                      placeholder={`http://${typeof window === "undefined" ? "localhost" : window.location.hostname}:9200`}
+                      value={settings.public_origin}
+                      onChange={(e) => edit({ public_origin: e.target.value })}
+                    />
+                  </label>
+                  <p className="sm:col-span-2 text-sm text-muted-foreground">
+                    {t(labels.mcpManagementHelp)}
+                  </p>
+                  <label className="text-sm font-medium">
+                    {t(labels.mcpManagementUser)}
+                    <Input
+                      className="mt-2"
+                      autoComplete="off"
+                      value={username}
+                      disabled={clearManagement}
+                      onChange={(e) => {
+                        setUsername(e.target.value);
+                        edit({});
+                      }}
+                    />
+                  </label>
+                  <label className="text-sm font-medium">
+                    {t(labels.mcpManagementPassword)}
+                    <Input
+                      className="mt-2"
+                      type="password"
+                      autoComplete="new-password"
+                      value={password}
+                      disabled={clearManagement}
+                      onChange={(e) => {
+                        setPassword(e.target.value);
+                        edit({});
+                      }}
+                    />
+                  </label>
+                  {settings.has_management && (
+                    <label className="sm:col-span-2 flex items-center justify-between text-sm font-medium">
+                      {t(labels.mcpClearManagement)}
+                      <Switch
+                        checked={clearManagement}
+                        onCheckedChange={(checked) => {
+                          setClearManagement(checked);
+                          setUsername("");
+                          setPassword("");
+                          edit({});
+                        }}
+                      />
+                    </label>
+                  )}
+                </>
+              )}
               <label className="text-sm font-medium">
                 {t(labels.mcpDnsIp)}
                 <Input
@@ -257,6 +330,7 @@ export function McpSettingsCard() {
             disabled={
               busy ||
               !settings ||
+              Boolean(username.trim()) !== Boolean(password) ||
               (settings.enabled &&
                 settings.has_token === false &&
                 !pendingToken) ||

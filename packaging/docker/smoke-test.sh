@@ -4,13 +4,11 @@ set -euo pipefail
 image=${1:?image required}
 config=$(mktemp)
 dns="oxidns-smoke-$$"
-mcp="oxidns-mcp-smoke-$$"
 cleanup() {
     if (( $? != 0 )); then
         docker logs "$dns" || true
-        docker logs "$mcp" || true
     fi
-    docker rm -f "$mcp" "$dns" >/dev/null
+    docker rm -f "$dns" >/dev/null
     rm -f "$config"
 }
 trap cleanup EXIT
@@ -37,11 +35,8 @@ plugins:
       entry: main_sequence
       listen: "127.0.0.1:5335"
 YAML
-docker run -d --name "$dns" -v "$config:/etc/oxidns-next/config.yaml:ro" "$image"
-docker run -d --name "$mcp" --network "container:$dns" \
-    -e OXIDNS_MCP_TOKEN=test-user -e OXIDNS_MCP_ADMIN_TOKEN=test-admin \
-    -e OXIDNS_DNS_PORT=5335 "$image" mcp
-if smoke_output="$(docker exec -i "$mcp" /opt/oxidns-mcp/.venv/bin/python - 2>&1 <<'PY'
+docker run -d --name "$dns" -v "$config:/etc/oxidns-next/config.yaml:ro"     -e OXIDNS_DNS_PORT=5335 "$image"
+if smoke_output="$(docker exec -i "$dns" /opt/oxidns-mcp/.venv/bin/python - 2>&1 <<'PY'
 import asyncio
 import re
 import httpx
@@ -76,13 +71,18 @@ async def check():
             await asyncio.sleep(0.25)
         assert response.is_success, (response.status_code, response.text)
         settings = response.json()
-        assert settings["has_admin_token"]
+        assert not settings["has_admin_token"] and not settings["enabled"]
         values = {k: settings[k] for k in ("enabled", "write", "dns_ip", "dns_port")}
-        values["new_admin_token"] = "a" * 64
+        values.update(
+            new_admin_token="a" * 64,
+            management={"username": "smoke", "password": "smoke-test-password"},
+            public_origin="http://test.local:9200",
+            write=True,
+        )
         assert (await web.put(endpoint, json=values)).status_code == 403
         response = await web.put(endpoint, json=values, headers={"X-CSRF-Token": login["csrf_token"]})
         assert response.raise_for_status().json()["has_admin_token"]
-        assert "a" * 64 not in response.text
+        assert "a" * 64 not in response.text and "smoke-test-password" not in response.text
 
     url = "http://127.0.0.1:9200"
     async with httpx.AsyncClient(base_url=url, transport=httpx.AsyncHTTPTransport(retries=5)) as client:
@@ -90,13 +90,14 @@ async def check():
         assert (await client.get("/settings", headers={"Authorization": "Bearer test-admin"})).status_code == 401
         admin = {"Authorization": "Bearer " + "a" * 64}
         settings = (await client.get("/settings", headers=admin)).raise_for_status().json()
-        assert settings["dns_port"] == 5335 and not settings["write"]
+        assert settings["dns_port"] == 5335 and settings["write"] and settings["has_management"]
         values = {k: settings[k] for k in ("enabled", "write", "dns_ip", "dns_port")}
         values.update(enabled=False, new_token="b" * 64)
         (await client.put("/settings", headers=admin, json=values)).raise_for_status()
         client.headers["Authorization"] = "Bearer test-user"
         assert (await client.post("/mcp")).status_code == 401
         client.headers["Authorization"] = "Bearer " + "b" * 64
+        client.headers["Host"] = "test.local:9200"
         assert (await client.post("/mcp")).status_code == 403
         del values["new_token"]
         values["enabled"] = True
@@ -105,6 +106,8 @@ async def check():
         async with streamable_http_client(url + "/mcp", http_client=client) as (read, write, _):
             async with ClientSession(read, write) as session:
                 await session.initialize()
+                status = await session.call_tool("server_status")
+                assert not status.isError, status
                 result = await session.call_tool("dns_lookup", {"name": "test.invalid"})
                 assert not result.isError and "NXDOMAIN" in result.content[0].text, result
 
@@ -121,5 +124,4 @@ else
     fi
     exit 1
 fi
-docker stop "$mcp" >/dev/null
 docker exec "$dns" python -c 'from urllib.request import urlopen; urlopen("http://127.0.0.1:9199/")'

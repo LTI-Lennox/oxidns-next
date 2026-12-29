@@ -5,12 +5,19 @@ import hashlib
 import os
 import secrets
 import tempfile
-from pathlib import Path
 from ipaddress import ip_address
+from pathlib import Path
 from urllib.parse import urlsplit
 
 import httpx
-from pydantic import BaseModel, ConfigDict, Field, IPvAnyAddress, ValidationError
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    IPvAnyAddress,
+    ValidationError,
+    field_validator,
+)
 from starlette.datastructures import Headers
 from starlette.middleware.cors import CORSMiddleware
 from starlette.responses import JSONResponse
@@ -24,12 +31,46 @@ class Settings(BaseModel):
     dns_port: int = Field(ge=1, le=65535)
 
 
-class StoredSettings(Settings):
+class ManagementCredentials(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+    username: str = Field(min_length=1, max_length=256)
+    password: str = Field(min_length=1, max_length=1024)
+
+
+class ManagedSettings(Settings):
+    public_origin: str | None = None
+    management: ManagementCredentials | None = None
+
+    @field_validator("public_origin")
+    @classmethod
+    def validate_public_origin(cls, value):
+        if not value:
+            return value
+        url = urlsplit(value)
+        if (
+            url.scheme not in {"http", "https"}
+            or not url.hostname
+            or url.username is not None
+            or url.path
+            or url.query
+            or url.fragment
+            or "*" in value
+            or any(char.isspace() for char in value)
+        ):
+            raise ValueError("Expected an exact HTTP(S) origin")
+        # Access the port to reject invalid or out-of-range values.
+        if url.port == (80 if url.scheme == "http" else 443):
+            raise ValueError("Omit the default port from the origin")
+        return value
+
+
+class StoredSettings(ManagedSettings):
     token_hash: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     admin_hash: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
 
-class SettingsUpdate(Settings):
+class SettingsUpdate(ManagedSettings):
+    clear_management: bool = False
     new_token: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     new_admin_token: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
@@ -55,7 +96,7 @@ def save_settings(path: Path, settings: StoredSettings):
         temp.unlink(missing_ok=True)
 
 
-def http_app(mcp, defaults, update, api_url=None):
+def http_app(mcp, defaults, update, api_url=None, configure_management=None):
     token = os.environ.get("OXIDNS_MCP_TOKEN", "")
     admin = os.environ.get("OXIDNS_MCP_ADMIN_TOKEN", "")
     if token and token == admin:
@@ -77,10 +118,13 @@ def http_app(mcp, defaults, update, api_url=None):
     admin_hash = stored.admin_hash or (digest(admin) if admin else None)
     if admin_hash and token_hash == admin_hash:
         raise ValueError("The admin token must differ from the client token")
-    current = Settings(**stored.model_dump(exclude={"token_hash", "admin_hash"}))
+    current = Settings(**stored.model_dump(include=set(Settings.model_fields)))
     current.enabled = current.enabled and bool(token_hash)
-    current.write = current.write and defaults.write
+    can_write = defaults.write or os.getenv("OXIDNS_MCP_WEB_MANAGED") == "1"
+    current.write = current.write and can_write
     update(current)
+    if stored.management and configure_management:
+        configure_management(stored.management)
 
     @mcp.custom_route("/settings", methods=["GET", "PUT"])
     async def settings(request):
@@ -90,7 +134,7 @@ def http_app(mcp, defaults, update, api_url=None):
                 change = SettingsUpdate.model_validate_json(await request.body())
             except ValidationError:
                 return JSONResponse({"error": "invalid_settings"}, status_code=422)
-            if change.write and not defaults.write:
+            if change.write and not can_write:
                 return JSONResponse({"error": "write_disabled"}, status_code=403)
             next_client = digest(change.new_token) if change.new_token else token_hash
             next_admin = (
@@ -101,10 +145,20 @@ def http_app(mcp, defaults, update, api_url=None):
             ):
                 return JSONResponse({"error": "invalid_token"}, status_code=422)
             candidate = Settings(
-                **change.model_dump(exclude={"new_token", "new_admin_token"})
+                **change.model_dump(include=set(Settings.model_fields))
             )
             pending = StoredSettings(
                 **candidate.model_dump(),
+                public_origin=(
+                    change.public_origin
+                    if change.public_origin is not None
+                    else stored.public_origin
+                ),
+                management=(
+                    None
+                    if change.clear_management
+                    else change.management or stored.management
+                ),
                 token_hash=next_client if change.new_token else stored.token_hash,
                 admin_hash=next_admin if change.new_admin_token else stored.admin_hash,
             )
@@ -113,13 +167,20 @@ def http_app(mcp, defaults, update, api_url=None):
             except OSError:
                 return JSONResponse({"error": "save_failed"}, status_code=500)
             update(candidate)
+            if configure_management and (
+                pending.management != stored.management or change.clear_management
+            ):
+                configure_management(pending.management)
             stored = pending
+            apply_public_origin()
             token_hash, admin_hash = next_client, next_admin
             current = candidate
         return JSONResponse(
             {
                 **current.model_dump(mode="json"),
-                "can_write": defaults.write,
+                "can_write": can_write,
+                "public_origin": public,
+                "has_management": stored.management is not None,
                 "has_token": bool(token_hash),
                 "has_admin_token": bool(admin_hash),
             },
@@ -127,8 +188,9 @@ def http_app(mcp, defaults, update, api_url=None):
         )
 
     origin = os.getenv("OXIDNS_MCP_WEB_ORIGIN", "").rstrip("/")
-    public = os.getenv("OXIDNS_MCP_PUBLIC_ORIGIN", "").rstrip("/")
-    for address in (origin, public):
+    public_default = os.getenv("OXIDNS_MCP_PUBLIC_ORIGIN", "").rstrip("/")
+    public = ""
+    for address in (origin, public_default):
         if address:
             url = urlsplit(address)
             if (
@@ -143,10 +205,21 @@ def http_app(mcp, defaults, update, api_url=None):
                 raise ValueError(
                     "Expected an exact HTTP(S) origin, without path or credentials"
                 )
-    if public:
-        security = mcp.settings.transport_security
-        security.allowed_hosts.append(urlsplit(public).netloc)
-        security.allowed_origins.append(public)
+    security = mcp.settings.transport_security
+    base_hosts = security.allowed_hosts[:]
+    base_origins = security.allowed_origins[:]
+
+    def apply_public_origin():
+        nonlocal public
+        public = (
+            public_default if stored.public_origin is None else stored.public_origin
+        )
+        security.allowed_hosts[:] = base_hosts + (
+            [urlsplit(public).netloc] if public else []
+        )
+        security.allowed_origins[:] = base_origins + ([public] if public else [])
+
+    apply_public_origin()
     app = mcp.streamable_http_app()
 
     async def valid_web_session(scope, headers):

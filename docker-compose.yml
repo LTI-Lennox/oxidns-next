@@ -45,7 +45,7 @@ services:
       - backend
 
   oxidns-next:
-    image: &oxidns_image ${OXIDNS_NEXT_IMAGE:-ghcr.io/lti-lennox/oxidns-next:latest}
+    image: ${OXIDNS_NEXT_IMAGE:-ghcr.io/lti-lennox/oxidns-next:latest}
     restart: unless-stopped
     depends_on:
       postgres:
@@ -56,31 +56,13 @@ services:
       - "53:5335/udp"
       - "53:5335/tcp"
       - "9199:9199/tcp"
-      - "${OXIDNS_MCP_BIND_ADDRESS:-127.0.0.1}:9200:9200/tcp"
+      - "${OXIDNS_MCP_BIND_ADDRESS:-0.0.0.0}:9200:9200/tcp"
     environment:
       # Export this variable only for the first start. After creating the
       # administrator, unset it and recreate the container.
       - OXIDNS_NEXT_BOOTSTRAP_TOKEN
       - "OXIDNS_NEXT_QUERY_DATABASE_URL=postgres://oxidns:${OXIDNS_NEXT_POSTGRES_PASSWORD}@postgres:5432/oxidns"
       - "OXIDNS_NEXT_REDIS_URL=redis://:${OXIDNS_NEXT_REDIS_PASSWORD}@redis:6379/0"
-    volumes:
-      - ./config.yaml:/etc/oxidns-next/config.yaml
-      - ./data:/etc/oxidns-next/data
-    networks:
-      - default
-      - backend
-
-  mcp:
-    image: *oxidns_image
-    profiles: ["mcp"]
-    command: ["mcp"]
-    restart: unless-stopped
-    network_mode: service:oxidns-next
-    depends_on:
-      oxidns-next:
-        condition: service_started
-        restart: true
-    environment:
       - OXIDNS_USERNAME
       - OXIDNS_PASSWORD
       - OXIDNS_SESSION
@@ -90,8 +72,14 @@ services:
       - OXIDNS_MCP_WEB_ORIGIN=${OXIDNS_MCP_WEB_ORIGIN:-http://127.0.0.1:9199}
       - OXIDNS_MCP_WRITE=${OXIDNS_MCP_WRITE:-0}
       - OXIDNS_DNS_PORT=5335
+      - OXIDNS_MCP_SETTINGS=/var/lib/oxidns-mcp/mcp.json
     volumes:
-      - oxidns_mcp_data:/etc/oxidns-next/data
+      - oxidns_mcp_data:/var/lib/oxidns-mcp
+      - ./config.yaml:/etc/oxidns-next/config.yaml
+      - ./data:/etc/oxidns-next/data
+    networks:
+      - default
+      - backend
 
 volumes:
   oxidns_mcp_data:
