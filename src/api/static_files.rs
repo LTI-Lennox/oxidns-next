@@ -68,7 +68,10 @@ impl StaticFileServer {
         };
 
         let response_path = self.resolve_path(&relative_path).await;
-        self.file_response(&response_path, head_only).await
+        let immutable = response_path
+            .strip_prefix(&self.root)
+            .is_ok_and(|path| path.starts_with("_next/static"));
+        self.file_response(&response_path, head_only, immutable).await
     }
 
     // Resolve a request path to an on-disk file. Order:
@@ -95,6 +98,13 @@ impl StaticFileServer {
             _ => {}
         }
 
+        // A missing bundle or route payload must never be served as HTML.
+        if relative.starts_with("_next")
+            || relative.extension().is_some_and(|ext| ext == "txt")
+        {
+            return primary;
+        }
+
         if primary.extension().is_none() {
             let sibling = primary.with_extension("html");
             if is_existing_file(&sibling).await {
@@ -105,7 +115,12 @@ impl StaticFileServer {
         self.root.join(&self.index)
     }
 
-    async fn file_response(&self, path: &Path, head_only: bool) -> ApiResponse {
+    async fn file_response(
+        &self,
+        path: &Path,
+        head_only: bool,
+        immutable: bool,
+    ) -> ApiResponse {
         let Ok(metadata) = fs::metadata(path).await else {
             return simple_response(StatusCode::NOT_FOUND, Bytes::from("404 Not Found"));
         };
@@ -137,7 +152,11 @@ impl StaticFileServer {
         }
         response.headers_mut().insert(
             http::header::CACHE_CONTROL,
-            HeaderValue::from_static(cache_control_for_path(path)),
+            HeaderValue::from_static(if immutable {
+                "public, max-age=31536000, immutable"
+            } else {
+                "no-cache"
+            }),
         );
         response
     }
@@ -214,13 +233,5 @@ fn content_type_for_path(path: &Path) -> &'static str {
         Some("woff") => "font/woff",
         Some("woff2") => "font/woff2",
         _ => "application/octet-stream",
-    }
-}
-
-fn cache_control_for_path(path: &Path) -> &'static str {
-    if path.extension().and_then(|extension| extension.to_str()) == Some("html") {
-        "no-cache"
-    } else {
-        "public, max-age=31536000, immutable"
     }
 }

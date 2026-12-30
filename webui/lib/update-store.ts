@@ -242,7 +242,11 @@ function upgradeConfigStorageKey(serverUrl: string, userId: string) {
 
 function clearLegacyUpgradeConfig() {
   if (typeof window === "undefined") return;
-  for (const key of LEGACY_STORAGE_KEYS) window.localStorage.removeItem(key);
+  try {
+    for (const key of LEGACY_STORAGE_KEYS) window.localStorage.removeItem(key);
+  } catch {
+    // Update preferences can remain in memory.
+  }
 }
 
 function clearedRuntimeState() {

@@ -6,7 +6,7 @@
 "use client";
 
 import { create } from "zustand";
-import { persist } from "zustand/middleware";
+import { createJSONStorage, persist } from "zustand/middleware";
 import { WEBUI, tClient } from "./i18n";
 
 export interface ServerConfig {
@@ -361,13 +361,46 @@ export const useAuthStore = create<AuthState>()(
     },
     {
       name: "oxidns-next-auth",
+      storage:
+        typeof window === "undefined"
+          ? undefined
+          : createJSONStorage(() => ({
+              getItem: (key) => {
+                try {
+                  return window.localStorage.getItem(key);
+                } catch {
+                  return null;
+                }
+              },
+              setItem: (key, value) => {
+                try {
+                  window.localStorage.setItem(key, value);
+                } catch {
+                  // Keep the current backend address in memory when storage is unavailable.
+                }
+              },
+              removeItem: (key) => {
+                try {
+                  window.localStorage.removeItem(key);
+                } catch {
+                  // Storage may be unavailable.
+                }
+              },
+            })),
+      merge: (persisted, current) => {
+        const url = (persisted as Partial<AuthState> | undefined)?.serverConfig
+          ?.url;
+        return typeof url === "string" && url.trim()
+          ? { ...current, serverConfig: { url } }
+          : current;
+      },
       // Only the API address is persisted. Passwords, passkey responses,
       // TOTP challenges, recovery codes and session material never enter
       // browser storage; the server session lives in an HttpOnly cookie.
       partialize: (state) => ({ serverConfig: state.serverConfig }),
-      onRehydrateStorage: () => {
+      onRehydrateStorage: (initial) => {
         clearLegacyCredentialStorage();
-        return (state) => state?.markHydrated();
+        return (state) => (state ?? initial).markHydrated();
       },
     },
   ),
@@ -460,21 +493,25 @@ function clearLegacyCredentialStorage() {
   // The original console persisted HTTP Basic credentials and raw YAML (which
   // could contain passwords or tokens). Remove those legacy stores before the
   // new server-address-only state is hydrated.
-  window.localStorage.removeItem("oxidns-auth");
-  window.localStorage.removeItem("oxidns:upgrade-config");
-  window.localStorage.removeItem("oxidns-next:upgrade-config");
-  window.localStorage.removeItem("oxidns:pinned-plugins");
-  window.localStorage.removeItem("oxidns-next:pinned-plugins");
-  window.localStorage.removeItem("oxidns_topo_positions_v2");
-  window.localStorage.removeItem("oxidns_qrf_positions");
-  for (let index = window.localStorage.length - 1; index >= 0; index -= 1) {
-    const key = window.localStorage.key(index);
-    if (
-      key?.startsWith("oxidns:config-history:") ||
-      key?.startsWith("oxidns_seq_positions_")
-    ) {
-      window.localStorage.removeItem(key);
+  try {
+    window.localStorage.removeItem("oxidns-auth");
+    window.localStorage.removeItem("oxidns:upgrade-config");
+    window.localStorage.removeItem("oxidns-next:upgrade-config");
+    window.localStorage.removeItem("oxidns:pinned-plugins");
+    window.localStorage.removeItem("oxidns-next:pinned-plugins");
+    window.localStorage.removeItem("oxidns_topo_positions_v2");
+    window.localStorage.removeItem("oxidns_qrf_positions");
+    for (let index = window.localStorage.length - 1; index >= 0; index -= 1) {
+      const key = window.localStorage.key(index);
+      if (
+        key?.startsWith("oxidns:config-history:") ||
+        key?.startsWith("oxidns_seq_positions_")
+      ) {
+        window.localStorage.removeItem(key);
+      }
     }
+  } catch {
+    // The console can operate with an in-memory configuration.
   }
 }
 

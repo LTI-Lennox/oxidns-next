@@ -65,10 +65,15 @@ async def check():
             assert b'Placeholder' not in page
         tree = (await web.get("/webui/__next._tree.txt")).raise_for_status()
         assert tree.headers["content-type"].startswith("text/plain")
+        assert tree.headers["cache-control"] == "no-cache"
+        for path in ("/_next/static/missing-test.js", "/webui/__next.missing-test.txt"):
+            assert (await web.get(path)).status_code == 404
         assert home != (await web.get("/settings")).raise_for_status().content
         assert b"main_sequence" not in (await web.get("/config.yaml")).content
         script = re.search(rb'src="(/_next/[^"]+\.js)"', home)[1].decode()
-        assert "javascript" in (await web.get(script)).headers["content-type"]
+        script_headers = (await web.get(script)).raise_for_status().headers
+        assert "javascript" in script_headers["content-type"]
+        assert "immutable" in script_headers["cache-control"]
         assert (await web.get("/api/mcp/settings")).status_code == 401
         assert (await web.get("/api/config", headers={"Authorization": "Bearer " + "0" * 64})).status_code == 401
         login = (await web.post(

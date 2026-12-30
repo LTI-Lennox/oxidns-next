@@ -75,7 +75,7 @@ export function AppSidebar() {
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton asChild className="h-9 rounded-md px-2">
-              <Link href="/webui">
+              <a href="/webui">
                 <div className="relative size-8 shrink-0">
                   <Image
                     src="/logo-next-light.png"
@@ -100,7 +100,7 @@ export function AppSidebar() {
                     {t(WEBUI.shell.console)}
                   </span>
                 </div>
-              </Link>
+              </a>
             </SidebarMenuButton>
           </SidebarMenuItem>
         </SidebarMenu>
@@ -120,10 +120,17 @@ export function AppSidebar() {
                       (pathname === "/" && item.href === "/webui")
                     }
                   >
-                    <Link href={item.href}>
-                      <item.icon className="size-4" />
-                      <span>{t(item.titleKey)}</span>
-                    </Link>
+                    {item.href === "/webui" ? (
+                      <a href={item.href}>
+                        <item.icon className="size-4" />
+                        <span>{t(item.titleKey)}</span>
+                      </a>
+                    ) : (
+                      <Link href={item.href}>
+                        <item.icon className="size-4" />
+                        <span>{t(item.titleKey)}</span>
+                      </Link>
+                    )}
                   </SidebarMenuButton>
                 </SidebarMenuItem>
               ))}

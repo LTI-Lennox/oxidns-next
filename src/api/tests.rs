@@ -969,8 +969,8 @@ async fn test_hyper_serves_webui_static_files_and_spa_fallback() {
     AppClock::start();
     let temp = tempfile::tempdir().expect("temp webui dir");
     fs::write(temp.path().join("index.html"), "<html>oxidns-next</html>").expect("write index");
-    fs::create_dir_all(temp.path().join("assets")).expect("create assets");
-    fs::write(temp.path().join("assets/app.js"), "console.log('ok');").expect("write asset");
+    fs::create_dir_all(temp.path().join("_next/static")).expect("create assets");
+    fs::write(temp.path().join("_next/static/app.js"), "console.log('ok');").expect("write asset");
     // Mirror Next.js static export: /logs is served by logs.html, and
     // logs/ exists as an empty metadata directory next to it.
     fs::write(temp.path().join("logs.html"), "<html>logs</html>").expect("write logs.html");
@@ -1017,7 +1017,7 @@ async fn test_hyper_serves_webui_static_files_and_spa_fallback() {
         .to_bytes();
     assert_eq!(body, Bytes::from_static(b"<html>oxidns-next</html>"));
 
-    let asset_uri: Uri = format!("http://{addr}/assets/app.js")
+    let asset_uri: Uri = format!("http://{addr}/_next/static/app.js")
         .parse()
         .expect("asset uri");
     let asset = client
