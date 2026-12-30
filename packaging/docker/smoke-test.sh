@@ -75,25 +75,24 @@ async def check():
         assert not settings["has_admin_token"] and not settings["enabled"]
         values = {k: settings[k] for k in ("enabled", "write", "dns_ip", "dns_port")}
         values.update(
-            new_admin_token="a" * 64,
+            new_token="b" * 64,
             public_origin="http://test.local:9200",
             write=True,
         )
         assert (await web.put(endpoint, json=values)).status_code == 403
-        response = await web.put(endpoint, json=values, headers={"X-CSRF-Token": login["csrf_token"]})
-        assert response.raise_for_status().json()["has_admin_token"]
-        assert "a" * 64 not in response.text and "smoke-test-password" not in response.text
+        web.headers["X-CSRF-Token"] = login["csrf_token"]
+        response = (await web.put(endpoint, json=values)).raise_for_status()
+        assert response.json()["has_token"] and not response.json()["has_admin_token"]
+        assert "b" * 64 not in response.text
+        settings = (await web.get(endpoint)).raise_for_status().json()
+        assert settings["dns_port"] == 5335 and settings["write"] and settings["has_token"]
+        await check_client(web, endpoint, values)
 
+
+async def check_client(web, endpoint, values):
     url = "http://127.0.0.1:9200"
     async with httpx.AsyncClient(base_url=url, transport=httpx.AsyncHTTPTransport(retries=5)) as client:
         assert (await client.post("/mcp")).status_code == 401
-        assert (await client.get("/settings", headers={"Authorization": "Bearer test-admin"})).status_code == 401
-        admin = {"Authorization": "Bearer " + "a" * 64}
-        settings = (await client.get("/settings", headers=admin)).raise_for_status().json()
-        assert settings["dns_port"] == 5335 and settings["write"]
-        values = {k: settings[k] for k in ("enabled", "write", "dns_ip", "dns_port")}
-        values.update(enabled=False, new_token="b" * 64)
-        (await client.put("/settings", headers=admin, json=values)).raise_for_status()
         client.headers["Authorization"] = "Bearer test-user"
         assert (await client.post("/mcp")).status_code == 401
         client.headers["Authorization"] = "Bearer " + "b" * 64
@@ -101,7 +100,7 @@ async def check():
         assert (await client.post("/mcp")).status_code == 403
         del values["new_token"]
         values["enabled"] = True
-        (await client.put("/settings", headers=admin, json=values)).raise_for_status()
+        (await web.put(endpoint, json=values)).raise_for_status()
         assert (await client.get("/settings")).status_code == 401
         async with streamable_http_client(url + "/mcp", http_client=client) as (read, write, _):
             async with ClientSession(read, write) as session:
@@ -113,7 +112,7 @@ async def check():
                     assert not result.isError, result
                 assert "config_apply" in {tool.name for tool in (await session.list_tools()).tools}
                 values["write"] = False
-                (await client.put("/settings", headers=admin, json=values)).raise_for_status()
+                (await web.put(endpoint, json=values)).raise_for_status()
                 assert (await session.call_tool("config_apply")).isError
                 result = await session.call_tool("dns_lookup", {"name": "test.invalid"})
                 assert not result.isError and "NXDOMAIN" in result.content[0].text, result

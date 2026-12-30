@@ -25,7 +25,6 @@ interface McpSettings {
   write: boolean;
   can_write: boolean;
   has_token: boolean;
-  has_admin_token: boolean;
   public_origin?: string;
   dns_ip: string;
   dns_port: number;
@@ -34,7 +33,6 @@ interface McpSettings {
 export function McpSettingsCard() {
   const { t } = useI18n();
   const labels = WEBUI.settings;
-  const [pendingAdminToken, setPendingAdminToken] = useState("");
   const [pendingToken, setPendingToken] = useState("");
   const [settings, setSettings] = useState<McpSettings | null>(null);
   const [busy, setBusy] = useState(false);
@@ -47,9 +45,9 @@ export function McpSettingsCard() {
     setError("");
   }
 
-  function generateToken(setToken: (value: string) => void) {
+  function generateToken() {
     const bytes = crypto.getRandomValues(new Uint8Array(32));
-    setToken(
+    setPendingToken(
       Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join(""),
     );
     setSaved(false);
@@ -90,9 +88,6 @@ export function McpSettingsCard() {
           save && settings
             ? JSON.stringify({
                 ...(pendingToken && { new_token: pendingToken }),
-                ...(pendingAdminToken && {
-                  new_admin_token: pendingAdminToken,
-                }),
                 ...(settings.public_origin !== undefined && {
                   public_origin: settings.public_origin.trim(),
                 }),
@@ -126,7 +121,6 @@ export function McpSettingsCard() {
         !Number.isInteger(data.dns_port)
       )
         throw new Error();
-      setPendingAdminToken("");
       setPendingToken("");
       setSettings(data);
       setSaved(save);
@@ -148,29 +142,6 @@ export function McpSettingsCard() {
       </CardHeader>
       <CardContent className="space-y-4">
         <fieldset disabled={busy} className="grid min-w-0 gap-4 sm:grid-cols-2">
-          <div className="space-y-2 sm:col-span-2">
-            <Button
-              type="button"
-              variant="outline"
-              disabled={!settings}
-              onClick={() => generateToken(setPendingAdminToken)}
-            >
-              {t(labels.mcpGenerateAdmin)}
-            </Button>
-            {pendingAdminToken && (
-              <label className="block text-sm">
-                {t(labels.mcpPending)}
-                <Input
-                  aria-label={t(labels.mcpAdmin)}
-                  className="mt-2 font-mono"
-                  value={pendingAdminToken}
-                  readOnly
-                  autoComplete="off"
-                  onFocus={(event) => event.currentTarget.select()}
-                />
-              </label>
-            )}
-          </div>
           {settings && (
             <>
               {settings.has_token !== undefined && (
@@ -186,7 +157,7 @@ export function McpSettingsCard() {
                     <Button
                       type="button"
                       variant="outline"
-                      onClick={() => generateToken(setPendingToken)}
+                      onClick={generateToken}
                     >
                       {t(labels.mcpGenerate)}
                     </Button>
