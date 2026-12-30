@@ -45,7 +45,7 @@ pub(super) fn internal_route(method: &Method, path: &str) -> bool {
             if matches!(
                 path,
                 "/health" | "/system" | "/build" | "/reload/status" | "/metrics"
-                    | "/logs" | "/logs/stream" | "/config"
+                    | "/logs" | "/logs/stream" | "/config" | "/mcp/dns-targets"
             ) {
                 return true;
             }

@@ -117,7 +117,7 @@ plugins:
 
 直接访问 `http://服务器IP:9199/` 即可打开管理台，原有的 `/webui` 入口仍可用。Docker 镜像默认启动独立的 MCP 进程，可在 **系统配置 → MCP 服务** 生成令牌、设置对外来源，并保存启停和权限设置。
 
-支持 stdio 和 Streamable HTTP，可在系统配置中生成和更换 AI 接入令牌、启用或禁用 HTTP 接入、写权限和 DNS 探测目标。通过 [MCP 接入指南](mcp-server/README.md) 连接 AI 客户端，测试 DNS 解析、筛选日志、追踪插件执行过程和预校验配置。启用写权限后，AI 可以新增、修改、删除和应用配置。
+支持 stdio 和 Streamable HTTP，可在系统配置中生成和更换 AI 接入令牌、启用或禁用 HTTP 接入并管理写权限。内置 MCP 的探测目标跟随 OxiDNS 当前生效的监听配置。通过 [MCP 接入指南](mcp-server/README.md) 连接 AI 客户端，测试 DNS 解析、筛选日志、追踪插件执行过程和预校验配置。启用写权限后，AI 可以新增、修改、删除和应用配置。
 
 ## 查询日志存储
 

@@ -148,17 +148,44 @@ async def dns_lookup(
     ] = "A",
     tcp: bool = False,
 ) -> dict[str, Any]:
-    """Query the operator-configured DNS listener. Returns RCODE, flags, TTLs and response sections."""
-    host = str(settings.dns_ip)
-    port = settings.dns_port
+    """Query the OxiDNS listener and return RCODE, flags, TTLs and response sections."""
     query = dns.message.make_query(name, qtype)
-    start = time.monotonic()
-    if tcp:
-        response = await dns.asyncquery.tcp(query, host, port=port, timeout=5)
+    if api.internal_token:
+        targets = await api.request("mcp/dns-targets")
+        transport = "tcp" if tcp else "udp"
+        endpoint = targets[transport]
+        if endpoint is None:
+            raise ValueError(f"OxiDNS has no active {transport.upper()} DNS listener")
+        host, port = endpoint.rsplit(":", 1)
+        host = host.strip("[]")
+        start = time.monotonic()
+        if tcp:
+            response = await dns.asyncquery.tcp(query, host, port=int(port), timeout=5)
+        else:
+            try:
+                response = await dns.asyncquery.udp(
+                    query, host, port=int(port), timeout=5, raise_on_truncation=True
+                )
+            except dns.message.Truncated:
+                if not targets["tcp"]:
+                    raise ValueError(
+                        "The UDP response was truncated and OxiDNS has no TCP listener"
+                    )
+                tcp_host, tcp_port = targets["tcp"].rsplit(":", 1)
+                response = await dns.asyncquery.tcp(
+                    query, tcp_host.strip("[]"), port=int(tcp_port), timeout=5
+                )
+                tcp = True
     else:
-        response, tcp = await dns.asyncquery.udp_with_fallback(
-            query, host, port=port, timeout=5
-        )
+        # Standalone MCP clients can run in a different network namespace.
+        host, port = str(settings.dns_ip), settings.dns_port
+        start = time.monotonic()
+        if tcp:
+            response = await dns.asyncquery.tcp(query, host, port=port, timeout=5)
+        else:
+            response, tcp = await dns.asyncquery.udp_with_fallback(
+                query, host, port=port, timeout=5
+            )
     return {
         "elapsed_ms": round((time.monotonic() - start) * 1000, 2),
         "transport": "tcp" if tcp else "udp",

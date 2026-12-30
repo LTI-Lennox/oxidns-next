@@ -64,6 +64,8 @@ class StoredSettings(ManagedSettings):
 
 
 class SettingsUpdate(ManagedSettings):
+    dns_ip: IPvAnyAddress | None = None
+    dns_port: int | None = Field(default=None, ge=1, le=65535)
     new_token: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     new_admin_token: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
@@ -139,7 +141,12 @@ def http_app(mcp, defaults, update, api_url=None):
             ):
                 return JSONResponse({"error": "invalid_token"}, status_code=422)
             candidate = Settings(
-                **change.model_dump(include=set(Settings.model_fields))
+                **{
+                    **current.model_dump(),
+                    **change.model_dump(
+                        include=set(Settings.model_fields), exclude_none=True
+                    ),
+                }
             )
             pending = StoredSettings(
                 **candidate.model_dump(),

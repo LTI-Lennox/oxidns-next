@@ -1,6 +1,6 @@
 # OxiDNS Next MCP
 
-服务支持 stdio 和 Streamable HTTP 两种传输方式。它通过管理 API 连接 OxiDNS Next，使用单独指定的 DNS 监听地址发起解析测试。已在完整版本 v0.3.1 上验证。需要启用管理 API，历史查询和追踪还需要在入口序列最前面配置 `query_recorder`。
+服务支持 stdio 和 Streamable HTTP 两种传输方式。它通过管理 API 连接 OxiDNS Next，内置 MCP 使用 OxiDNS 当前生效的监听地址发起解析测试。需要启用管理 API，历史查询和追踪还需要在入口序列最前面配置 `query_recorder`。
 
 ## Docker
 
@@ -10,7 +10,9 @@
 
 使用直连部署时，Docker 需发布 9200 端口才能让局域网客户端访问 MCP。仓库 Compose 默认映射此端口。仅允许本机访问时可将宿主机绑定地址限制为 `127.0.0.1`。Web 设置通过 9199 端口连接，对浏览器无需另外开放 9200。单独使用镜像时，将 `/etc/oxidns-next/data` 放在持久卷上可保留设置。
 
-若需要单独运行 MCP，设置 `OXIDNS_MCP_EXTERNAL_SERVICE=1` 启动 DNS 容器，并在同一网络命名空间用镜像命令 `mcp` 启动独立服务。命令 `mcp --transport stdio` 可用于标准输入输出。镜像默认 DNS 探测端口为 53，仓库 Compose 使用 5335。
+若需要单独运行 MCP，设置 `OXIDNS_MCP_EXTERNAL_SERVICE=1` 启动 DNS 容器，并在同一网络命名空间用镜像命令 `mcp` 启动独立服务。命令 `mcp --transport stdio` 可用于标准输入输出。独立启动的客户端可通过环境变量指定 DNS 探测地址。
+
+内置 MCP 会按配置顺序选取首个有固定端口的 UDP 或 TCP 监听器。应用 DNS 配置后，下一次探测会使用新监听地址。缺少所请求协议的监听器时，工具会给出相应提示。
 
 ## 在 Web 管理 AI 接入
 

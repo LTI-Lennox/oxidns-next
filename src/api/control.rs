@@ -670,6 +670,17 @@ fn config_updated_at_ms(path: &Path) -> Option<u64> {
         .map(|duration| duration.as_millis().min(u128::from(u64::MAX)) as u64)
 }
 
+struct DnsProbeHandler {
+    controller: Arc<AppController>,
+}
+
+#[async_trait]
+impl ApiHandler for DnsProbeHandler {
+    async fn handle(&self, _request: Request<Bytes>) -> crate::api::ApiResponse {
+        json_ok(StatusCode::OK, &self.controller.dns_probe_targets())
+    }
+}
+
 pub fn register_builtin_routes(
     register: &ApiRegister,
     controller: Arc<AppController>,
@@ -707,6 +718,12 @@ pub fn register_builtin_routes(
     register.register_get(
         "/system",
         Arc::new(SystemHandler {
+            controller: controller.clone(),
+        }),
+    )?;
+    register.register_get(
+        "/mcp/dns-targets",
+        Arc::new(DnsProbeHandler {
             controller: controller.clone(),
         }),
     )?;

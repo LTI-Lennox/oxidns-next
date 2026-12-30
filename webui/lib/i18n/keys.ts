@@ -1042,8 +1042,6 @@ export const WEBUI = {
     mcpWriteLocked: "webui.settings.mcpWriteLocked",
     mcpPublicOrigin: "webui.settings.mcpPublicOrigin",
     mcpInvalidSettings: "webui.settings.mcpInvalidSettings",
-    mcpDnsIp: "webui.settings.mcpDnsIp",
-    mcpDnsPort: "webui.settings.mcpDnsPort",
     mcpLoad: "webui.settings.mcpLoad",
     mcpSave: "webui.settings.mcpSave",
     mcpSaved: "webui.settings.mcpSaved",

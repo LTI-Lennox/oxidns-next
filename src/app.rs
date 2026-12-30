@@ -302,6 +302,7 @@ async fn run_application(options: StartConfig, config: Config) -> Result<Shutdow
     let mut assembly =
         match bootstrap::start_application(&current_config, Some(app_controller.clone())).await {
             Ok(assembly) => {
+                app_controller.set_dns_probe_targets(&current_config);
                 app_controller.set_running_config_version(
                     crate::infra::control::config_file_version(app_controller.config_path()),
                 );
@@ -404,6 +405,7 @@ async fn reload_application(
     match bootstrap::start_application(&candidate_config, Some(controller.clone())).await {
         Ok(new_assembly) => {
             *assembly = new_assembly;
+            controller.set_dns_probe_targets(&candidate_config);
             *current_config = candidate_config;
             controller.mark_reload_succeeded();
             info!("Configuration reload completed successfully");

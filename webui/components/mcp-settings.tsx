@@ -26,8 +26,6 @@ interface McpSettings {
   can_write: boolean;
   has_token: boolean;
   public_origin?: string;
-  dns_ip: string;
-  dns_port: number;
 }
 
 export function McpSettingsCard() {
@@ -93,8 +91,6 @@ export function McpSettingsCard() {
                 }),
                 enabled: settings.enabled,
                 write: settings.write,
-                dns_ip: settings.dns_ip.trim(),
-                dns_port: settings.dns_port,
               })
             : undefined,
       });
@@ -116,9 +112,7 @@ export function McpSettingsCard() {
       if (
         typeof data.enabled !== "boolean" ||
         typeof data.write !== "boolean" ||
-        typeof data.can_write !== "boolean" ||
-        typeof data.dns_ip !== "string" ||
-        !Number.isInteger(data.dns_port)
+        typeof data.can_write !== "boolean"
       )
         throw new Error();
       setPendingToken("");
@@ -209,25 +203,6 @@ export function McpSettingsCard() {
                   </label>
                 </>
               )}
-              <label className="text-sm font-medium">
-                {t(labels.mcpDnsIp)}
-                <Input
-                  className="mt-2 font-mono"
-                  value={settings.dns_ip}
-                  onChange={(e) => edit({ dns_ip: e.target.value })}
-                />
-              </label>
-              <label className="text-sm font-medium">
-                {t(labels.mcpDnsPort)}
-                <Input
-                  className="mt-2"
-                  type="number"
-                  min={1}
-                  max={65535}
-                  value={settings.dns_port || ""}
-                  onChange={(e) => edit({ dns_port: Number(e.target.value) })}
-                />
-              </label>
             </>
           )}
         </fieldset>
@@ -247,11 +222,7 @@ export function McpSettingsCard() {
               !settings ||
               (settings.enabled &&
                 settings.has_token === false &&
-                !pendingToken) ||
-              !settings.dns_ip.trim() ||
-              !Number.isInteger(settings.dns_port) ||
-              settings.dns_port < 1 ||
-              settings.dns_port > 65535
+                !pendingToken)
             }
             onClick={() => request(true)}
           >

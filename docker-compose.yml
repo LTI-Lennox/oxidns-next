@@ -68,7 +68,6 @@ services:
       - OXIDNS_MCP_PUBLIC_ORIGIN
       - OXIDNS_MCP_WEB_ORIGIN=${OXIDNS_MCP_WEB_ORIGIN:-http://127.0.0.1:9199}
       - OXIDNS_MCP_WRITE=${OXIDNS_MCP_WRITE:-0}
-      - OXIDNS_DNS_PORT=5335
       - OXIDNS_MCP_SETTINGS=/var/lib/oxidns-mcp/mcp.json
     volumes:
       - oxidns_mcp_data:/var/lib/oxidns-mcp

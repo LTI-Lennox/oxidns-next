@@ -16,6 +16,7 @@
 
 use std::fmt::{Display, Formatter};
 use std::fs;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
@@ -24,7 +25,9 @@ use sha2::{Digest, Sha256};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, RefreshKind, System};
 use tokio::sync::mpsc;
 
+use crate::config::types::Config;
 use crate::infra::clock::AppClock;
+use crate::infra::network::listen::parse_listen_addr;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ControlCommand {
@@ -177,6 +180,7 @@ pub struct AppController {
 
 #[derive(Debug, Default)]
 struct ControlState {
+    dns_probe: DnsProbeTargets,
     shutdown_requested: bool,
     reload_pending: bool,
     reload_in_progress: bool,
@@ -188,6 +192,12 @@ struct ControlState {
     running_config_version: Option<String>,
     /// SHA256 of the config the most recent reload attempted to apply.
     last_reload_target_version: Option<String>,
+}
+
+#[derive(Debug, Default, Clone, Copy, Serialize)]
+pub struct DnsProbeTargets {
+    pub udp: Option<SocketAddr>,
+    pub tcp: Option<SocketAddr>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -346,9 +356,45 @@ impl AppController {
             .map_err(|_| ControlRequestError::CommandChannelClosed)
     }
 
-    /// Record the config version (SHA256) the backend is actually running.
-    /// Called once after the initial assembly and after every successful
-    /// reload so clients can authoritatively tell "on-disk" from "running".
+    /// Capture the listeners from the configuration that finished starting.
+    pub fn set_dns_probe_targets(&self, config: &Config) {
+        let first_listener = |plugin_type: &str| {
+            config.plugins.iter().find_map(|plugin| {
+                if plugin.plugin_type != plugin_type {
+                    return None;
+                }
+                let listen = plugin.args.as_ref()?.get("listen")?.as_str()?;
+                let mut addr = parse_listen_addr(listen).ok()?;
+                if addr.port() == 0 {
+                    return None;
+                }
+                match addr.ip() {
+                    IpAddr::V4(ip) if ip.is_unspecified() => {
+                        addr.set_ip(IpAddr::V4(Ipv4Addr::LOCALHOST));
+                    }
+                    IpAddr::V6(ip) if ip.is_unspecified() => {
+                        addr.set_ip(IpAddr::V6(Ipv6Addr::LOCALHOST));
+                    }
+                    _ => {}
+                }
+                Some(addr)
+            })
+        };
+        let mut state = self.state.lock().expect("control state poisoned");
+        state.dns_probe = DnsProbeTargets {
+            udp: first_listener("udp_server"),
+            tcp: first_listener("tcp_server"),
+        };
+    }
+
+    pub fn dns_probe_targets(&self) -> DnsProbeTargets {
+        self.state
+            .lock()
+            .expect("control state poisoned")
+            .dns_probe
+    }
+
+    /// Record the version of the configuration the backend is actually running.
     pub fn set_running_config_version(&self, version: Option<String>) {
         let mut state = self.state.lock().expect("control state poisoned");
         state.running_config_version = version;

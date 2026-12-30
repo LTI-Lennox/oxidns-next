@@ -33,9 +33,14 @@ plugins:
     type: udp_server
     args:
       entry: main_sequence
-      listen: "127.0.0.1:5335"
+      listen: "127.0.0.1:15335"
+  - tag: tcp
+    type: tcp_server
+    args:
+      entry: main_sequence
+      listen: "127.0.0.1:15336"
 YAML
-docker run -d --name "$dns" -v "$config:/etc/oxidns-next/config.yaml:ro"     -e OXIDNS_DNS_PORT=5335 "$image"
+docker run -d --name "$dns" -v "$config:/etc/oxidns-next/config.yaml:ro" "$image"
 if smoke_output="$(docker exec -i "$dns" /opt/oxidns-mcp/.venv/bin/python - 2>&1 <<'PY'
 import asyncio
 import re
@@ -73,7 +78,7 @@ async def check():
         assert response.is_success, (response.status_code, response.text)
         settings = response.json()
         assert not settings["has_admin_token"] and not settings["enabled"]
-        values = {k: settings[k] for k in ("enabled", "write", "dns_ip", "dns_port")}
+        values = {k: settings[k] for k in ("enabled", "write")}
         values.update(
             new_token="b" * 64,
             public_origin="http://test.local:9200",
@@ -85,7 +90,9 @@ async def check():
         assert response.json()["has_token"] and not response.json()["has_admin_token"]
         assert "b" * 64 not in response.text
         settings = (await web.get(endpoint)).raise_for_status().json()
-        assert settings["dns_port"] == 5335 and settings["write"] and settings["has_token"]
+        assert settings["write"] and settings["has_token"]
+        targets = (await web.get("/api/mcp/dns-targets")).raise_for_status().json()
+        assert targets == {"udp": "127.0.0.1:15335", "tcp": "127.0.0.1:15336"}
         await check_client(web, endpoint, values)
 
 
@@ -114,8 +121,9 @@ async def check_client(web, endpoint, values):
                 values["write"] = False
                 (await web.put(endpoint, json=values)).raise_for_status()
                 assert (await session.call_tool("config_apply")).isError
-                result = await session.call_tool("dns_lookup", {"name": "test.invalid"})
-                assert not result.isError and "NXDOMAIN" in result.content[0].text, result
+                for tcp in (False, True):
+                    result = await session.call_tool("dns_lookup", {"name": "test.invalid", "tcp": tcp})
+                    assert not result.isError and "NXDOMAIN" in result.content[0].text, result
 
 
 asyncio.run(check())
