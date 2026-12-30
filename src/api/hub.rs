@@ -456,6 +456,7 @@ impl ApiHub {
             ));
         }
         let health = self.health.clone();
+        self.shutdown_tx.send_replace(false);
         let mut shutdown_rx = self.shutdown_tx.subscribe();
         let (startup_tx, startup_rx) = oneshot::channel();
         *task_slot = Some(tokio::spawn(async move {
@@ -488,9 +489,11 @@ impl ApiHub {
     }
 
     pub async fn stop(&self) {
-        let _ = self.shutdown_tx.send(true);
-        if let Some(handle) = self.task_handle.lock().await.take() {
+        let mut task_slot = self.task_handle.lock().await;
+        if let Some(handle) = task_slot.as_mut() {
+            self.shutdown_tx.send_replace(true);
             let _ = handle.await;
+            *task_slot = None;
         }
     }
 

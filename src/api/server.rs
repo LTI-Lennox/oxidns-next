@@ -6,6 +6,7 @@
 use std::convert::Infallible;
 use std::net::SocketAddr;
 use std::sync::Arc;
+use std::time::Duration;
 
 use ahash::AHashMap;
 use bytes::Bytes;
@@ -16,7 +17,9 @@ use hyper_util::rt::{TokioExecutor, TokioIo};
 use hyper_util::server::conn::auto::Builder as AutoBuilder;
 use tokio::net::TcpStream;
 use tokio::sync::{oneshot, watch};
+use tokio::task::JoinSet;
 use tokio_rustls::TlsAcceptor;
+use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
 
 use crate::api::auth::{
@@ -33,6 +36,8 @@ use crate::config::types::{ApiCorsConfig, ResolvedApiHttpConfig};
 use crate::infra::error::{DnsError, Result};
 use crate::infra::network::listen;
 use crate::infra::network::tls_config::load_server_tls_config;
+
+const API_SHUTDOWN_GRACE: Duration = Duration::from_secs(1);
 
 pub(super) struct ApiServerContext {
     pub(super) listen: SocketAddr,
@@ -98,11 +103,14 @@ pub(super) async fn run_api_server(
         "Management API listening"
     );
 
+    let shutdown = CancellationToken::new();
+    let mut connections = JoinSet::new();
     loop {
         tokio::select! {
-            changed = shutdown_rx.changed() => {
-                if changed.is_ok() && *shutdown_rx.borrow() {
-                    break;
+            _ = shutdown_rx.wait_for(|stopping| *stopping) => break,
+            joined = connections.join_next(), if !connections.is_empty() => {
+                if let Some(Err(err)) = joined {
+                    warn!(error = %err, "API connection task failed");
                 }
             }
             accepted = listener.accept() => {
@@ -114,8 +122,9 @@ pub(super) async fn run_api_server(
                     }
                 };
                 let context = context.clone();
-                tokio::spawn(async move {
-                    if let Err(err) = handle_connection(stream, remote_addr, context).await {
+                let shutdown = shutdown.clone();
+                connections.spawn(async move {
+                    if let Err(err) = handle_connection(stream, remote_addr, context, shutdown).await {
                         let msg = err.to_string();
                         if msg.contains("connection closed")
                             || msg.contains("broken pipe")
@@ -131,22 +140,38 @@ pub(super) async fn run_api_server(
             }
         }
     }
+
+    drop(listener);
+    shutdown.cancel();
+    // Streams and slow clients must release the old routes before plugin
+    // teardown.
+    if tokio::time::timeout(API_SHUTDOWN_GRACE, async {
+        while connections.join_next().await.is_some() {}
+    })
+    .await
+    .is_err()
+    {
+        connections.shutdown().await;
+    }
 }
 
 async fn handle_connection(
     stream: TcpStream,
     remote_addr: SocketAddr,
     context: Arc<ApiServerContext>,
+    shutdown: CancellationToken,
 ) -> Result<()> {
     match &context.tls_acceptor {
         Some(acceptor) => {
-            let stream = acceptor
-                .accept(stream)
-                .await
-                .map_err(|err| DnsError::runtime(format!("API TLS handshake failed: {err}")))?;
-            handle_hyper_stream(stream, remote_addr, context).await
+            let stream = tokio::select! {
+                _ = shutdown.cancelled() => return Ok(()),
+                result = acceptor.accept(stream) => result.map_err(|err| {
+                    DnsError::runtime(format!("API TLS handshake failed: {err}"))
+                })?,
+            };
+            handle_hyper_stream(stream, remote_addr, context, shutdown).await
         }
-        None => handle_hyper_stream(stream, remote_addr, context).await,
+        None => handle_hyper_stream(stream, remote_addr, context, shutdown).await,
     }
 }
 
@@ -154,6 +179,7 @@ async fn handle_hyper_stream<S>(
     stream: S,
     remote_addr: SocketAddr,
     context: Arc<ApiServerContext>,
+    shutdown: CancellationToken,
 ) -> Result<()>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Send + Sync + Unpin + 'static,
@@ -164,10 +190,19 @@ where
     });
 
     let io = TokioIo::new(stream);
-    AutoBuilder::new(TokioExecutor::new())
-        .serve_connection_with_upgrades(io, service)
-        .await
-        .map_err(|err| DnsError::runtime(format!("API hyper connection failed: {err}")))
+    let builder = AutoBuilder::new(TokioExecutor::new());
+    let connection = builder.serve_connection_with_upgrades(io, service);
+    tokio::pin!(connection);
+
+    let result = tokio::select! {
+        biased;
+        _ = shutdown.cancelled() => {
+            connection.as_mut().graceful_shutdown();
+            connection.await
+        }
+        result = &mut connection => result,
+    };
+    result.map_err(|err| DnsError::runtime(format!("API hyper connection failed: {err}")))
 }
 
 #[hotpath::measure]

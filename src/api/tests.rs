@@ -5,6 +5,7 @@
 use std::fs;
 use std::net::{SocketAddr, TcpListener as StdTcpListener};
 use std::sync::Arc;
+use std::time::Duration;
 
 use async_trait::async_trait;
 use bytes::Bytes;
@@ -16,8 +17,10 @@ use http_body_util::{BodyExt, Empty, Full};
 use hyper::{Request as HyperRequest, Version};
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
-use hyper_util::rt::TokioExecutor;
+use hyper_util::rt::{TokioExecutor, TokioIo};
 use serde::Serialize;
+use tokio::net::TcpStream;
+use tokio::time::timeout;
 
 use super::cors::{
     add_cors_headers, infer_cors_config_from_listen, resolve_authenticated_cors_config,
@@ -106,6 +109,98 @@ fn test_api_hub_with_options(
 
 async fn start_test_api_hub(hub: &Arc<ApiHub>) {
     hub.start().await.expect("api hub should start");
+}
+
+#[tokio::test]
+async fn api_stop_closes_http1_keepalive_before_replacement_starts() {
+    let addr = reserve_local_addr();
+    let old_hub = test_api_hub(addr, None);
+    old_hub
+        .register_plugin_route(
+            "recorder",
+            Method::GET,
+            "/records",
+            Arc::new(TestEchoHandler),
+        )
+        .unwrap();
+    start_test_api_hub(&old_hub).await;
+
+    let stream = TcpStream::connect(addr).await.unwrap();
+    let (mut sender, driver) = hyper::client::conn::http1::handshake(TokioIo::new(stream))
+        .await
+        .unwrap();
+    let driver = tokio::spawn(driver);
+    let path = "/api/plugins/recorder/records";
+    let request = || {
+        HyperRequest::get(path)
+            .header("host", addr.to_string())
+            .body(Empty::<Bytes>::new())
+            .unwrap()
+    };
+    let response = sender.send_request(request()).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    response.into_body().collect().await.unwrap();
+
+    timeout(Duration::from_secs(5), old_hub.stop())
+        .await
+        .unwrap();
+    let replacement = test_api_hub(addr, None);
+    start_test_api_hub(&replacement).await;
+    assert!(
+        timeout(Duration::from_secs(5), sender.send_request(request()))
+            .await
+            .unwrap()
+            .is_err()
+    );
+    timeout(Duration::from_secs(5), driver)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    let uri = format!("http://{addr}{path}").parse().unwrap();
+    let response = http1_client().get(uri).await.unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    replacement.stop().await;
+}
+
+#[derive(Debug)]
+struct TestOpenStreamHandler;
+
+#[async_trait]
+impl ApiHandler for TestOpenStreamHandler {
+    async fn handle(&self, _request: Request<Bytes>) -> ApiResponse {
+        use futures::StreamExt;
+        let first_frame = hyper::body::Frame::data(Bytes::from_static(b"connected"));
+        let stream = futures::stream::iter([Ok(first_frame)]).chain(futures::stream::pending());
+        streaming_response(StatusCode::OK, stream)
+    }
+}
+
+#[tokio::test]
+async fn api_stop_is_bounded_with_an_open_http2_stream() {
+    let addr = reserve_local_addr();
+    let hub = test_api_hub(addr, None);
+    hub.register_plugin_route(
+        "recorder",
+        Method::GET,
+        "/stream",
+        Arc::new(TestOpenStreamHandler),
+    )
+    .unwrap();
+    start_test_api_hub(&hub).await;
+
+    let uri: Uri = format!("http://{addr}/api/plugins/recorder/stream")
+        .parse()
+        .unwrap();
+    let response = http2_client().get(uri).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let mut body = response.into_body();
+    let first_frame = body.frame().await.unwrap().unwrap();
+    assert_eq!(first_frame.into_data().unwrap(), "connected");
+
+    timeout(Duration::from_secs(5), hub.stop()).await.unwrap();
+    let next_frame = timeout(Duration::from_secs(5), body.frame()).await.unwrap();
+    assert!(next_frame.is_none_or(|frame| frame.is_err()));
 }
 
 fn http1_client() -> Client<HttpConnector, Empty<Bytes>> {
