@@ -251,7 +251,15 @@ async fn handle_hyper_request(
             ));
         }
     }
-    if let Some(auth) = &context.auth {
+    let internal_mcp = super::mcp::internal_request(remote_addr.ip(), request.headers());
+    if internal_mcp && !super::mcp::internal_route(request.method(), &api_path) {
+        return Ok(json_error(
+            StatusCode::FORBIDDEN,
+            "mcp_route_forbidden",
+            "This API route is outside the MCP service permissions",
+        ));
+    }
+    if let Some(auth) = context.auth.as_ref().filter(|_| !internal_mcp) {
         let had_session_cookie = auth.has_session_cookie(request.headers());
         let principal = match auth.authenticate(request.headers()).await {
             Ok(principal) => principal,

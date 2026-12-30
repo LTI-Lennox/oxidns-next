@@ -31,15 +31,8 @@ class Settings(BaseModel):
     dns_port: int = Field(ge=1, le=65535)
 
 
-class ManagementCredentials(BaseModel):
-    model_config = ConfigDict(extra="forbid", strict=True)
-    username: str = Field(min_length=1, max_length=256)
-    password: str = Field(min_length=1, max_length=1024)
-
-
 class ManagedSettings(Settings):
     public_origin: str | None = None
-    management: ManagementCredentials | None = None
 
     @field_validator("public_origin")
     @classmethod
@@ -65,12 +58,12 @@ class ManagedSettings(Settings):
 
 
 class StoredSettings(ManagedSettings):
+    management: dict | None = Field(default=None, exclude=True)  # v0.3.7 migration
     token_hash: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     admin_hash: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
 
 class SettingsUpdate(ManagedSettings):
-    clear_management: bool = False
     new_token: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
     new_admin_token: str | None = Field(default=None, pattern=r"^[a-f0-9]{64}$")
 
@@ -96,7 +89,7 @@ def save_settings(path: Path, settings: StoredSettings):
         temp.unlink(missing_ok=True)
 
 
-def http_app(mcp, defaults, update, api_url=None, configure_management=None):
+def http_app(mcp, defaults, update, api_url=None):
     token = os.environ.get("OXIDNS_MCP_TOKEN", "")
     admin = os.environ.get("OXIDNS_MCP_ADMIN_TOKEN", "")
     if token and token == admin:
@@ -113,6 +106,9 @@ def http_app(mcp, defaults, update, api_url=None, configure_management=None):
         if path.exists()
         else StoredSettings(**defaults.model_dump())
     )
+    if stored.management is not None:
+        stored.management = None
+        save_settings(path, stored)
     # A rotation in the WebUI permanently supersedes the bootstrap token.
     token_hash = stored.token_hash or (digest(token) if token else None)
     admin_hash = stored.admin_hash or (digest(admin) if admin else None)
@@ -123,8 +119,6 @@ def http_app(mcp, defaults, update, api_url=None, configure_management=None):
     can_write = defaults.write or os.getenv("OXIDNS_MCP_WEB_MANAGED") == "1"
     current.write = current.write and can_write
     update(current)
-    if stored.management and configure_management:
-        configure_management(stored.management)
 
     @mcp.custom_route("/settings", methods=["GET", "PUT"])
     async def settings(request):
@@ -154,11 +148,6 @@ def http_app(mcp, defaults, update, api_url=None, configure_management=None):
                     if change.public_origin is not None
                     else stored.public_origin
                 ),
-                management=(
-                    None
-                    if change.clear_management
-                    else change.management or stored.management
-                ),
                 token_hash=next_client if change.new_token else stored.token_hash,
                 admin_hash=next_admin if change.new_admin_token else stored.admin_hash,
             )
@@ -167,10 +156,6 @@ def http_app(mcp, defaults, update, api_url=None, configure_management=None):
             except OSError:
                 return JSONResponse({"error": "save_failed"}, status_code=500)
             update(candidate)
-            if configure_management and (
-                pending.management != stored.management or change.clear_management
-            ):
-                configure_management(pending.management)
             stored = pending
             apply_public_origin()
             token_hash, admin_hash = next_client, next_admin
@@ -180,7 +165,6 @@ def http_app(mcp, defaults, update, api_url=None, configure_management=None):
                 **current.model_dump(mode="json"),
                 "can_write": can_write,
                 "public_origin": public,
-                "has_management": stored.management is not None,
                 "has_token": bool(token_hash),
                 "has_admin_token": bool(admin_hash),
             },

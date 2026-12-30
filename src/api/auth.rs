@@ -1950,7 +1950,7 @@ fn peer_key(peer: Option<SocketAddr>) -> String {
         .unwrap_or_else(|| "unknown".to_string())
 }
 
-fn constant_time_equal(provided: &str, expected: &str) -> bool {
+pub(super) fn constant_time_equal(provided: &str, expected: &str) -> bool {
     provided.as_bytes().ct_eq(expected.as_bytes()).into()
 }
 

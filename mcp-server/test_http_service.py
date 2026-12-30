@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
+import json
 import os
 import tempfile
 import unittest
@@ -72,7 +73,6 @@ class HttpTests(unittest.IsolatedAsyncioTestCase):
                     "has_token": True,
                     "has_admin_token": True,
                     "public_origin": "",
-                    "has_management": False,
                 },
             )
 
@@ -137,3 +137,14 @@ class HttpTests(unittest.IsolatedAsyncioTestCase):
                 "/settings", headers=self.admin, json={**values, "new_token": "b" * 64}
             )
             self.assertTrue(result.json()["enabled"])
+
+
+    async def test_legacy_password_is_removed_from_disk(self):
+        data = self.defaults.model_dump(mode="json")
+        data.update(management={"username": "old-account", "password": "old-password"})
+        self.file.write_text(json.dumps(data))
+        async with self.connect(Mock()) as client:
+            response = await client.get("/settings", headers=self.admin)
+            self.assertEqual(response.status_code, 200)
+        self.assertNotIn("management", self.file.read_text())
+        self.assertNotIn("old-password", self.file.read_text())

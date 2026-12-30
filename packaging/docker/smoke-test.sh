@@ -56,6 +56,7 @@ async def check():
         script = re.search(rb'src="(/_next/[^"]+\.js)"', home)[1].decode()
         assert "javascript" in (await web.get(script)).headers["content-type"]
         assert (await web.get("/api/mcp/settings")).status_code == 401
+        assert (await web.get("/api/config", headers={"Authorization": "Bearer " + "0" * 64})).status_code == 401
         login = (await web.post(
             "/api/auth/bootstrap", json={
                 "username": "smoke",
@@ -75,7 +76,6 @@ async def check():
         values = {k: settings[k] for k in ("enabled", "write", "dns_ip", "dns_port")}
         values.update(
             new_admin_token="a" * 64,
-            management={"username": "smoke", "password": "smoke-test-password"},
             public_origin="http://test.local:9200",
             write=True,
         )
@@ -90,7 +90,7 @@ async def check():
         assert (await client.get("/settings", headers={"Authorization": "Bearer test-admin"})).status_code == 401
         admin = {"Authorization": "Bearer " + "a" * 64}
         settings = (await client.get("/settings", headers=admin)).raise_for_status().json()
-        assert settings["dns_port"] == 5335 and settings["write"] and settings["has_management"]
+        assert settings["dns_port"] == 5335 and settings["write"]
         values = {k: settings[k] for k in ("enabled", "write", "dns_ip", "dns_port")}
         values.update(enabled=False, new_token="b" * 64)
         (await client.put("/settings", headers=admin, json=values)).raise_for_status()
@@ -108,6 +108,13 @@ async def check():
                 await session.initialize()
                 status = await session.call_tool("server_status")
                 assert not status.isError, status
+                for tool in ("runtime_logs", "config_get"):
+                    result = await session.call_tool(tool)
+                    assert not result.isError, result
+                assert "config_apply" in {tool.name for tool in (await session.list_tools()).tools}
+                values["write"] = False
+                (await client.put("/settings", headers=admin, json=values)).raise_for_status()
+                assert (await session.call_tool("config_apply")).isError
                 result = await session.call_tool("dns_lookup", {"name": "test.invalid"})
                 assert not result.isError and "NXDOMAIN" in result.content[0].text, result
 

@@ -1,19 +1,72 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-use std::sync::Arc;
+use std::net::IpAddr;
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use async_trait::async_trait;
 use bytes::Bytes;
-use http::header::{CACHE_CONTROL, CONTENT_TYPE, COOKIE, HOST};
-use http::{HeaderValue, Method, Request, StatusCode};
+use http::header::{AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, COOKIE, HOST};
+use http::{HeaderMap, HeaderValue, Method, Request, StatusCode};
 use http_body_util::{BodyExt, Full, Limited};
 use hyper_util::rt::TokioIo;
 use tokio::net::TcpStream;
 
-use super::auth::AuthPrincipal;
+use super::auth::{AuthPrincipal, constant_time_equal};
 use super::{ApiHandler, ApiRegister, ApiResponse, json_error, simple_response};
 use crate::infra::error::Result;
+
+/// The Docker supervisor gives both child processes a transient credential.
+pub(super) fn internal_request(peer: IpAddr, headers: &HeaderMap) -> bool {
+    static TOKEN: OnceLock<Option<String>> = OnceLock::new();
+    if !peer.to_canonical().is_loopback() {
+        return false;
+    }
+    let Some(provided) = headers
+        .get(AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+    else {
+        return false;
+    };
+    TOKEN
+        .get_or_init(|| {
+            std::env::var("OXIDNS_MCP_INTERNAL_TOKEN").ok().filter(|value| {
+                value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+            })
+        })
+        .as_deref()
+        .is_some_and(|expected| constant_time_equal(provided, expected))
+}
+
+pub(super) fn internal_route(method: &Method, path: &str) -> bool {
+    match *method {
+        Method::GET => {
+            if matches!(
+                path,
+                "/health" | "/system" | "/build" | "/reload/status" | "/metrics"
+                    | "/logs" | "/logs/stream" | "/config"
+            ) {
+                return true;
+            }
+            let Some(rest) = path.strip_prefix("/plugins/") else {
+                return false;
+            };
+            let Some((tag, subpath)) = rest.split_once('/') else {
+                return false;
+            };
+            !tag.is_empty()
+                && (matches!(
+                    subpath,
+                    "records" | "stats/plugins" | "stats/top_clients" | "stats/top_qnames"
+                        | "stats/qtype" | "stats/rcode" | "stats/latency" | "stats/timeseries"
+                ) || subpath.strip_prefix("records/").is_some_and(|id| id.parse::<u64>().is_ok()))
+        }
+        Method::POST => matches!(path, "/config/validate" | "/reload"),
+        Method::PUT => path == "/config",
+        _ => false,
+    }
+}
 
 struct McpSettings;
 

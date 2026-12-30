@@ -115,7 +115,7 @@ Top-level fields configure the application. Every item under `plugins` has a uni
 
 ## MCP server
 
-Open the WebUI at `http://SERVER_IP:9199/` or use the existing `/webui` URL. The Docker image starts an independent MCP process by default. Sign in to WebUI to configure access, tokens, the public origin and management API credentials under **System Settings → MCP service**.
+Open the WebUI at `http://SERVER_IP:9199/` or use the existing `/webui` URL. The Docker image starts an independent MCP process by default. Sign in to WebUI to configure access, tokens and the public origin under **System Settings → MCP service**.
 
 Use the [MCP server](mcp-server/README.md) over stdio or Streamable HTTP to probe DNS, filter logs, trace plugin execution and preview configuration changes. The WebUI settings page manages HTTP access, write permissions and the DNS probe target.
 

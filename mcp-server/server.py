@@ -40,28 +40,31 @@ class Management:
             )
         if url.scheme == "http" and url.host not in {"localhost", "127.0.0.1", "::1"}:
             raise ValueError("Use HTTPS for remote management or a local tunnel")
-        self.client = httpx.AsyncClient(base_url=url, timeout=15, trust_env=False)
+        self.internal_token = os.getenv("OXIDNS_MCP_INTERNAL_TOKEN")
+        if self.internal_token and url.host not in {"localhost", "127.0.0.1", "::1"}:
+            raise ValueError(
+                "The bundled MCP service requires a loopback management API"
+            )
+        headers = (
+            {"Authorization": f"Bearer {self.internal_token}"}
+            if self.internal_token
+            else None
+        )
+        self.client = httpx.AsyncClient(
+            base_url=url, timeout=15, trust_env=False, headers=headers
+        )
         self.lock = asyncio.Lock()
-        self.csrf = None
-        self.credentials = None
-
-    def configure_credentials(self, credentials):
-        self.credentials = credentials
-        self.client.cookies.clear()
         self.csrf = None
 
     async def authenticate(self):
+        if self.internal_token:
+            return
         async with self.lock:
             if self.csrf is not None:
                 return
-            credentials = self.credentials
-            session = None if credentials else os.getenv("OXIDNS_SESSION")
-            username = (
-                credentials.username if credentials else os.getenv("OXIDNS_USERNAME")
-            )
-            password = (
-                credentials.password if credentials else os.getenv("OXIDNS_PASSWORD")
-            )
+            session = os.getenv("OXIDNS_SESSION")
+            username = os.getenv("OXIDNS_USERNAME")
+            password = os.getenv("OXIDNS_PASSWORD")
             if session:
                 self.client.cookies.set("oxidns_next_session", session)
             response = await self.client.get("auth/session")
@@ -79,7 +82,7 @@ class Management:
                 data = response.json()
             if not data.get("authenticated"):
                 raise ValueError(
-                    "Configure the MCP management API credentials in WebUI"
+                    "Check the management API credentials for this standalone MCP process"
                 )
             self.csrf = data["csrf_token"]
 
@@ -402,7 +405,11 @@ async def config_save(
     """Add, replace or remove settings using JSON Patch. Validates and saves atomically.
     Set apply=true to request reload. Check server_status('reload/status') for completion.
     """
+    if not settings.write:
+        raise ValueError("MCP configuration writes are disabled")
     data, _ = await config_document(changes, base_version)
+    if not settings.write:
+        raise ValueError("MCP configuration writes are disabled")
     return await api.request(
         "config",
         "PUT",
@@ -418,6 +425,8 @@ async def config_save(
 
 async def config_apply() -> dict[str, Any]:
     """Request a reload of the currently saved file. Check server_status('reload/status') afterwards."""
+    if not settings.write:
+        raise ValueError("MCP configuration writes are disabled")
     return await api.request("reload", "POST")
 
 
@@ -455,7 +464,6 @@ async def main():
                 defaults,
                 update_settings,
                 str(api.client.base_url).rstrip("/"),
-                api.configure_credentials,
             )
             config = uvicorn.Config(
                 app,
