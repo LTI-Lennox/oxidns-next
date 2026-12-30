@@ -6,7 +6,7 @@
 "use client";
 
 import { create } from "zustand";
-import { createJSONStorage, persist } from "zustand/middleware";
+import { persist } from "zustand/middleware";
 import { WEBUI, tClient } from "./i18n";
 
 export interface ServerConfig {
@@ -96,7 +96,7 @@ const EMPTY_METHODS: AuthMethods = {
 };
 
 export const useAuthStore = create<AuthState>()(
-  persist(
+  persist<AuthState, [], [], Pick<AuthState, "serverConfig">>(
     (set, get) => {
       const applySession = (session: AuthSessionResponse) => {
         set({
@@ -364,17 +364,18 @@ export const useAuthStore = create<AuthState>()(
       storage:
         typeof window === "undefined"
           ? undefined
-          : createJSONStorage(() => ({
+          : {
               getItem: (key) => {
                 try {
-                  return window.localStorage.getItem(key);
+                  const value = window.localStorage.getItem(key);
+                  return value ? JSON.parse(value) : null;
                 } catch {
                   return null;
                 }
               },
               setItem: (key, value) => {
                 try {
-                  window.localStorage.setItem(key, value);
+                  window.localStorage.setItem(key, JSON.stringify(value));
                 } catch {
                   // Keep the current backend address in memory when storage is unavailable.
                 }
@@ -386,7 +387,7 @@ export const useAuthStore = create<AuthState>()(
                   // Storage may be unavailable.
                 }
               },
-            })),
+            },
       merge: (persisted, current) => {
         const url = (persisted as Partial<AuthState> | undefined)?.serverConfig
           ?.url;

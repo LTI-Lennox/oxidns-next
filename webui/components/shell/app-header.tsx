@@ -74,7 +74,7 @@ export function AppHeader({ title, breadcrumbs = [] }: AppHeaderProps) {
             <BreadcrumbList className="gap-2 text-[13px]">
               <BreadcrumbItem className="hidden sm:inline-flex">
                 <BreadcrumbLink asChild className="text-foreground/70">
-                  <Link href="/">OxiDNS Next</Link>
+                  <a href="/webui">OxiDNS Next</a>
                 </BreadcrumbLink>
               </BreadcrumbItem>
               {breadcrumbs.map((crumb, i) => (
