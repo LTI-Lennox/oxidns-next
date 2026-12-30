@@ -4,6 +4,7 @@
 use std::path::{Component, Path, PathBuf};
 
 use bytes::Bytes;
+use http::header::{CACHE_CONTROL, LOCATION};
 use http::{HeaderValue, Method, Request, StatusCode};
 use tokio::fs;
 use tracing::warn;
@@ -63,6 +64,21 @@ impl StaticFileServer {
 
         let head_only = request.method() == Method::HEAD;
         let request_path = request.uri().path();
+        // Enter the dashboard through the same route used by the navigation.
+        // Older exports without a dashboard page still serve their index.
+        if request_path == "/" && is_existing_file(&self.root.join("webui.html")).await {
+            let location = request
+                .uri()
+                .query()
+                .and_then(|query| HeaderValue::from_str(&format!("/webui?{query}")).ok())
+                .unwrap_or_else(|| HeaderValue::from_static("/webui"));
+            let mut response = simple_response(StatusCode::TEMPORARY_REDIRECT, Bytes::new());
+            response.headers_mut().insert(LOCATION, location);
+            response
+                .headers_mut()
+                .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+            return response;
+        }
         let Some(relative_path) = match_static_path(request_path) else {
             return simple_response(StatusCode::NOT_FOUND, Bytes::from("404 Not Found"));
         };
