@@ -1,6 +1,6 @@
 {
   "name": "oxidns-next-webui",
-  "version": "0.3.14",
+  "version": "0.3.15",
   "upstreamCoreVersion": "v1.7.1",
   "private": true,
   "type": "module",
