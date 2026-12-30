@@ -42,7 +42,7 @@ import { useI18n } from "@/lib/i18n/provider";
 const navItems = [
   {
     titleKey: WEBUI.shell.dashboard,
-    href: "/",
+    href: "/webui",
     icon: LayoutDashboard,
   },
   {
@@ -75,7 +75,7 @@ export function AppSidebar() {
         <SidebarMenu>
           <SidebarMenuItem>
             <SidebarMenuButton asChild className="h-9 rounded-md px-2">
-              <Link href="/">
+              <Link href="/webui">
                 <div className="relative size-8 shrink-0">
                   <Image
                     src="/logo-next-light.png"
@@ -113,7 +113,13 @@ export function AppSidebar() {
             <SidebarMenu>
               {navItems.map((item) => (
                 <SidebarMenuItem key={item.href}>
-                  <SidebarMenuButton asChild isActive={pathname === item.href}>
+                  <SidebarMenuButton
+                    asChild
+                    isActive={
+                      pathname === item.href ||
+                      (pathname === "/" && item.href === "/webui")
+                    }
+                  >
                     <Link href={item.href}>
                       <item.icon className="size-4" />
                       <span>{t(item.titleKey)}</span>

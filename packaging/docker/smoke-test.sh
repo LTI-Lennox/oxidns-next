@@ -3,13 +3,14 @@
 set -euo pipefail
 image=${1:?image required}
 config=$(mktemp)
+placeholder=$(mktemp)
 dns="oxidns-smoke-$$"
 cleanup() {
     if (( $? != 0 )); then
         docker logs "$dns" || true
     fi
     docker rm -f "$dns" >/dev/null
-    rm -f "$config"
+    rm -f "$config" "$placeholder"
 }
 trap cleanup EXIT
 
@@ -40,7 +41,10 @@ plugins:
       entry: main_sequence
       listen: "127.0.0.1:15336"
 YAML
-docker run -d --name "$dns" -v "$config:/etc/oxidns-next/config.yaml:ro" "$image"
+printf '<!doctype html><title>Placeholder</title>\n' > "$placeholder"
+docker run -d --name "$dns" \
+    -v "$config:/etc/oxidns-next/config.yaml:ro" \
+    -v "$placeholder:/etc/oxidns-next/index.html:ro" "$image"
 if smoke_output="$(docker exec -i "$dns" /opt/oxidns-mcp/.venv/bin/python - 2>&1 <<'PY'
 import asyncio
 import re
@@ -55,7 +59,12 @@ async def check():
         transport=httpx.AsyncHTTPTransport(retries=6),
     ) as web:
         home = (await web.get("/")).raise_for_status().content
-        assert home == (await web.get("/webui")).content
+        dashboard = (await web.get("/webui")).raise_for_status().content
+        for page in (home, dashboard):
+            assert b'OxiDNS Next' in page and b'href="/webui"' in page
+            assert b'Placeholder' not in page
+        tree = (await web.get("/webui/__next._tree.txt")).raise_for_status()
+        assert tree.headers["content-type"].startswith("text/plain")
         assert home != (await web.get("/settings")).raise_for_status().content
         assert b"main_sequence" not in (await web.get("/config.yaml")).content
         script = re.search(rb'src="(/_next/[^"]+\.js)"', home)[1].decode()

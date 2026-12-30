@@ -41,11 +41,17 @@ impl StaticFileServer {
             ));
         }
 
-        // Some installations point at the package directory. Serve the export
-        // itself so / and /_next resolve together and sibling config stays private.
+        // A package directory can contain a placeholder index next to the
+        // actual Next.js export. Keep the export's HTML and assets together.
         let mut root = PathBuf::from(root);
-        if !root.join(&index).is_file() && root.join("webui").join(&index).is_file() {
-            root.push("webui");
+        let nested = root.join("webui");
+        if nested.join(&index).is_file()
+            && (!root.join(&index).is_file()
+                || (index == "index.html"
+                    && !root.join("_next").is_dir()
+                    && nested.join("_next").is_dir()))
+        {
+            root = nested;
         }
         Ok(Self { root, index })
     }

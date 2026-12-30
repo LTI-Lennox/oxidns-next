@@ -14,7 +14,11 @@ export function metricsPollingInterval(
   editorMode: boolean,
 ): number | null {
   if (editorMode) return null;
-  if (pathname === "/" || pathname.startsWith("/plugins")) {
+  if (
+    pathname === "/" ||
+    pathname === "/webui" ||
+    pathname.startsWith("/plugins")
+  ) {
     return ACTIVE_METRICS_POLL_INTERVAL_MS;
   }
   if (pathname.startsWith("/settings")) {
